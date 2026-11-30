@@ -224,8 +224,7 @@ pub fn show_and_log(
     source: &'static str,
 ) {
     if let Err(error) = show(app, title, body, action) {
-        app.state::<SessionState>()
-            .log_warn(source, format!("{error}"));
+        app.state::<SessionState>().log_warn(source, error);
     }
 }
 
