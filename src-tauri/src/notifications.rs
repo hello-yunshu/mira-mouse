@@ -32,6 +32,19 @@ const ACTION_TYPE_ID: &str = "mira.notification";
 /// 保留的待消费动作上限，避免长时间运行时无界增长。
 const MAX_PENDING_TARGETS: usize = 32;
 
+/// 设置页可定位的区块。使用枚举而非任意字符串，避免前后端区块名拼写漂移
+/// 导致点击后落到错误标签或静默无响应。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationSettingsSection {
+    General,
+    Autostart,
+    NightMode,
+    BatteryHistory,
+    Config,
+    Scan,
+}
+
 /// 通知点击后要执行的小型、可验证动作契约。
 ///
 /// 序列化后与 `src/notify.ts` 的 `NotificationAction` 一一对应；
@@ -65,7 +78,7 @@ pub enum NotificationAction {
         component_id: Option<String>,
     },
     SettingsSection {
-        section: String,
+        section: NotificationSettingsSection,
     },
     Device {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -265,9 +278,15 @@ mod notification_action_tests {
         assert_eq!(
             action,
             NotificationAction::SettingsSection {
-                section: "night-mode".into()
+                section: NotificationSettingsSection::NightMode
             }
         );
+
+        let value = serde_json::to_value(NotificationAction::SettingsSection {
+            section: NotificationSettingsSection::BatteryHistory,
+        })
+        .unwrap();
+        assert_eq!(value["section"], "battery-history");
 
         let action: NotificationAction =
             serde_json::from_value(serde_json::json!({ "kind": "relaunch", "version": "1.2.13" }))
@@ -286,6 +305,17 @@ mod notification_action_tests {
             serde_json::json!({ "kind": "browse-url" })
         )
         .is_err());
+    }
+
+    #[test]
+    fn action_rejects_unknown_settings_section() {
+        assert!(
+            serde_json::from_value::<NotificationAction>(serde_json::json!({
+                "kind": "settings-section",
+                "section": "unknown-section",
+            }))
+            .is_err()
+        );
     }
 
     #[test]

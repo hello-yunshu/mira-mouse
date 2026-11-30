@@ -13,7 +13,7 @@ import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { OVERLAY_ROOT_ID } from './overlay';
-import { notifyInfo, type NotificationAction } from './notify';
+import { isNotificationAction, notifyInfo, type NotificationAction } from './notify';
 
 const { eventCallbacks, invokeMock, listenMock } = vi.hoisted(() => ({
   eventCallbacks: new Map<string, (event: { payload: unknown }) => void>(),
@@ -349,5 +349,71 @@ describe('原生通知不会伪造点击', () => {
     });
     expect(invokeMock).not.toHaveBeenCalledWith('take_pending_notification_action');
     expect(screen.getByRole('button', { name: '设备' })).toHaveClass('nav-link active');
+  });
+});
+
+describe('非法或过期 action 的防护', () => {
+  it('忽略 null、未知 kind 和未知设置区块，不导航也不抛错', async () => {
+    await enterDemoMode();
+    await emitTauriEvent('notification-action', null);
+    await emitTauriEvent('notification-action', { kind: 'unknown-kind' });
+    await emitTauriEvent('notification-action', { kind: 'settings-section', section: 'unknown' });
+    expect(screen.getByRole('button', { name: '设备' })).toHaveClass('nav-link active');
+    expect(screen.getByRole('button', { name: '设置' })).not.toHaveClass('active');
+  });
+
+  it('原生点击会清理已存在的 Toast', async () => {
+    await enterDemoMode();
+    notifyInfo('更新提示', '发现新版本', { kind: 'about-update' });
+    await screen.findByRole('status');
+    await emitTauriEvent('notification-action', {
+      kind: 'settings-section',
+      section: 'night-mode',
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '设置' })).toHaveClass('nav-link active');
+    });
+  });
+
+  it('notification_frontend_ready 只在 action 监听注册完成后调用', async () => {
+    let releaseActionListener: (() => void) | undefined;
+    listenMock.mockImplementation(async (
+      eventName: string,
+      callback: (event: { payload: unknown }) => void,
+    ) => {
+      if (eventName === 'notification-action') {
+        await new Promise<void>((resolve) => {
+          releaseActionListener = () => {
+            eventCallbacks.set(eventName, callback);
+            resolve();
+          };
+        });
+        return () => eventCallbacks.delete(eventName);
+      }
+      eventCallbacks.set(eventName, callback);
+      return () => eventCallbacks.delete(eventName);
+    });
+
+    await enterDemoMode();
+    await waitFor(() => expect(releaseActionListener).toBeTypeOf('function'));
+    expect(invokeMock.mock.calls.some(([command]) => command === 'notification_frontend_ready'))
+      .toBe(false);
+
+    act(() => releaseActionListener?.());
+    await waitFor(() => {
+      expect(invokeMock.mock.calls.some(([command]) => command === 'notification_frontend_ready'))
+        .toBe(true);
+    });
+  });
+
+  it('isNotificationAction 拒绝缺失字段与未知区块', () => {
+    expect(isNotificationAction(null)).toBe(false);
+    expect(isNotificationAction({})).toBe(false);
+    expect(isNotificationAction({ kind: 'browse-url' })).toBe(false);
+    expect(isNotificationAction({ kind: 'settings-section' })).toBe(false);
+    expect(isNotificationAction({ kind: 'settings-section', section: 'unknown' })).toBe(false);
+    expect(isNotificationAction({ kind: 'settings-section', section: 'night-mode' })).toBe(true);
+    expect(isNotificationAction({ kind: 'battery-usage' })).toBe(true);
   });
 });

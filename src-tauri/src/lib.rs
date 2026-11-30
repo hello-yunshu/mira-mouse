@@ -2195,7 +2195,7 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                         tr_night_mode_title(lang),
                                         &tr_night_mode_off_failed(lang, &error),
                                         Some(notifications::NotificationAction::SettingsSection {
-                                            section: "night-mode".into(),
+                                            section: notifications::NotificationSettingsSection::NightMode,
                                         }),
                                         "night-mode::notification",
                                     );
@@ -2265,7 +2265,7 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                         tr_night_mode_title(lang),
                                         &tr_night_mode_off_failed_receiver(lang, &error),
                                         Some(notifications::NotificationAction::SettingsSection {
-                                            section: "night-mode".into(),
+                                            section: notifications::NotificationSettingsSection::NightMode,
                                         }),
                                         "night-mode::notification",
                                     );
@@ -2384,7 +2384,8 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                     tr_night_mode_title(lang),
                                     &tr_night_mode_restore_failed(lang, &error),
                                     Some(notifications::NotificationAction::SettingsSection {
-                                        section: "night-mode".into(),
+                                        section:
+                                            notifications::NotificationSettingsSection::NightMode,
                                     }),
                                     "night-mode::notification",
                                 );
@@ -2455,7 +2456,8 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                     tr_night_mode_title(lang),
                                     &tr_night_mode_restore_failed_receiver(lang, &error),
                                     Some(notifications::NotificationAction::SettingsSection {
-                                        section: "night-mode".into(),
+                                        section:
+                                            notifications::NotificationSettingsSection::NightMode,
                                     }),
                                     "night-mode::notification",
                                 );

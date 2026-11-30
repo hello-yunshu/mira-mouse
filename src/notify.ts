@@ -31,6 +31,45 @@ export interface AppNotification {
   action?: NotificationAction;
 }
 
+const NOTIFICATION_ACTION_KINDS: ReadonlySet<string> = new Set([
+  'about-update',
+  'relaunch',
+  'plugin-update',
+  'local-ai-update',
+  'battery-usage',
+  'settings-section',
+  'device',
+  'logs',
+]);
+
+const SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
+  'general',
+  'autostart',
+  'night-mode',
+  'battery-history',
+  'config',
+  'scan',
+]);
+
+/**
+ * 校验来自原生事件或 IPC 的动作载荷。
+ *
+ * 原生监听不应假设 payload 一定合法：窗口重载、旧后端事件或损坏的 payload
+ * 都可能传入 null/缺失 kind。未知 kind 或未知设置区块一律丢弃，避免在
+ * `action.kind` 上抛错或把用户带到错误页面。
+ */
+export function isNotificationAction(value: unknown): value is NotificationAction {
+  if (!value || typeof value !== 'object') return false;
+  const action = value as { kind?: unknown; section?: unknown };
+  if (typeof action.kind !== 'string' || !NOTIFICATION_ACTION_KINDS.has(action.kind)) {
+    return false;
+  }
+  if (action.kind === 'settings-section') {
+    return typeof action.section === 'string' && SETTINGS_SECTIONS.has(action.section);
+  }
+  return true;
+}
+
 const notificationTarget = new EventTarget();
 
 export function onAppNotification(listener: (notification: AppNotification) => void): () => void {

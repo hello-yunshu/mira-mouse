@@ -64,7 +64,7 @@ import {
   summaryMaxForCapability,
   simulateDemoMutation,
 } from './pluginAdapter';
-import { onAppNotification, notifyError, notifySuccess, type AppNotification, type NotificationAction } from './notify';
+import { isNotificationAction, onAppNotification, notifyError, notifySuccess, type AppNotification, type NotificationAction } from './notify';
 import {
   ATTENTION_PRIORITY,
   AttentionBeamLayer,
@@ -4712,27 +4712,52 @@ export default function App() {
         .catch(() => {});
     }
     // 原生通知点击：正文点击或已注册动作统一携带类型化 payload。
-    void listen<NotificationAction>('notification-action', (event) => {
-      executeNotificationActionRef.current(event.payload);
+    // 必须先完成监听注册，再领取监听就绪前的待处理动作，否则会丢失注册窗口内
+    // 发生的新点击。
+    const actionListenerReady = listen<unknown>('notification-action', (event) => {
+      if (disposed) return;
+      if (!isNotificationAction(event.payload)) {
+        console.warn('[notification] ignored invalid action payload', event.payload);
+        return;
+      }
+      clearAppNotification();
+      try {
+        executeNotificationActionRef.current(event.payload);
+      } catch (error) {
+        console.error('[notification] action failed', error);
+      }
     })
       .then((unlisten) => {
-        if (disposed) unlisten();
-        else unlisteners.push(unlisten);
+        if (disposed) {
+          unlisten();
+          return false;
+        }
+        unlisteners.push(unlisten);
+        return true;
       })
-      .catch(() => {});
-    // 通知监听注册完成后再取走监听就绪前的最后一次真实点击（至多一条）。
-    void invoke<NotificationAction | null>('notification_frontend_ready')
-      .then((pending) => {
-        if (!disposed && pending) executeNotificationActionRef.current(pending);
-      })
-      .catch(() => {});
+      .catch(() => false);
+    void actionListenerReady.then((ready) => {
+      if (!ready || disposed) return;
+      // 监听注册完成后再取走监听就绪前的最后一次真实点击（至多一条）。
+      void invoke<unknown>('notification_frontend_ready')
+        .then((pending) => {
+          if (disposed || !isNotificationAction(pending)) return;
+          clearAppNotification();
+          try {
+            executeNotificationActionRef.current(pending);
+          } catch (error) {
+            console.error('[notification] action failed', error);
+          }
+        })
+        .catch(() => {});
+    });
     // 普通窗口聚焦 / 托盘恢复不会触发过去未点击的通知；只有真实点击动作
     // 才会进入 executeNotificationAction。
     return () => {
       disposed = true;
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [pureWeb]);
+  }, [clearAppNotification, pureWeb]);
 
   // 加载插件 locale，注册为 i18n namespace（以插件 ID 命名）。
   // 异步加载完成后刷新插件标签 memo，加载前使用 host 回退标签。
@@ -5099,8 +5124,16 @@ export default function App() {
                 className="app-notification-action"
                 onClick={(event) => {
                   event.stopPropagation();
-                  executeNotificationAction(appNotification.action!);
+                  const action = appNotification.action;
+                  if (!action) return;
+                  // 先清掉当前 Toast，再执行动作：动作内部若产生新的错误 Toast，
+                  // 不会被随后的清理一并抹掉。
                   clearAppNotification();
+                  try {
+                    executeNotificationAction(action);
+                  } catch (error) {
+                    console.error('[notification] action failed', error);
+                  }
                 }}
               >
                 <strong>{appNotification.title}</strong>
