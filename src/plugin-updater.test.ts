@@ -32,8 +32,8 @@ describe('plugin updater', () => {
       phase: 'available',
       updates: [{ pluginId: 'mira.example', availableVersion: '0.3.0', updateAvailable: true }],
     });
-    expect(notifyInfoMock).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'settings-plugin-update');
-    expect(invokeMock).toHaveBeenCalledWith('show_update_notification', expect.objectContaining({ action: 'settings-plugin-update' }));
+    expect(notifyInfoMock).toHaveBeenCalledWith(expect.any(String), expect.any(String), { kind: 'plugin-update' });
+    expect(invokeMock).toHaveBeenCalledWith('show_update_notification', expect.objectContaining({ action: { kind: 'plugin-update' } }));
   });
 
   it('refreshes cached results after installing a plugin update', async () => {

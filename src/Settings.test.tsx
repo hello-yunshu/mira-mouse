@@ -578,8 +578,60 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(startAutomaticAppUpdateCheckMock).toHaveBeenCalledWith(false));
   });
 
-  it('shows cached plugin update results after opening from an update notification', async () => {
+  it('独立消费插件与 Local AI 聚焦请求，交替通知不会被较大计数吞掉', async () => {
     invokeMock.mockImplementation((command: string) => {
+      if (command === 'settings_get') return Promise.resolve(settings);
+      if (command === 'autostart_state') return Promise.resolve(false);
+      return Promise.resolve(undefined);
+    });
+    const { rerender } = render(
+      <SettingsPage
+        initialTab="general"
+        focusPluginUpdateToken={2}
+        focusLocalAiUpdateToken={0}
+        onNavigateAbout={vi.fn()}
+        onThemeChange={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '插件' })).toHaveClass('active'));
+
+    // 用户手动切回通用标签，消费当前插件请求。
+    fireEvent.click(screen.getByRole('button', { name: '通用' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '通用' })).toHaveClass('active'));
+
+    // Local AI 请求（计数较小）仍应强制回到插件标签并定位 AI 区域。
+    rerender(
+      <SettingsPage
+        initialTab="general"
+        focusPluginUpdateToken={2}
+        focusLocalAiUpdateToken={1}
+        onNavigateAbout={vi.fn()}
+        onThemeChange={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '插件' })).toHaveClass('active'));
+    await waitFor(() => expect(document.getElementById('settings-local-ai-section')).not.toBeNull());
+  });
+
+  it('通用区块定位请求切换到对应标签并渲染目标区块', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'settings_get') return Promise.resolve(settings);
+      if (command === 'autostart_state') return Promise.resolve(false);
+      return Promise.resolve(undefined);
+    });
+    render(
+      <SettingsPage
+        initialTab="general"
+        focusSection={{ section: 'night-mode', tab: 'device', token: 1 }}
+        onNavigateAbout={vi.fn()}
+        onThemeChange={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: '设备' })).toHaveClass('active'));
+    expect(document.getElementById('settings-night-light-section')).not.toBeNull();
+  });
+
+  it('shows cached plugin update results after opening from an update notification', async () => {    invokeMock.mockImplementation((command: string) => {
       if (command === 'settings_get') return Promise.resolve(settings);
       if (command === 'autostart_state') return Promise.resolve(false);
       if (command === 'about_info') return Promise.resolve({

@@ -70,9 +70,10 @@ export async function checkForPluginUpdates(automatic = false): Promise<PluginUp
     if (automatic && available.length > 0) {
       const title = i18n.t('dashboard.pluginUpdateFound');
       const body = i18n.t('dashboard.pluginUpdateFoundBody', { count: available.length });
-      notifyInfo(title, body, 'settings-plugin-update');
+      const action = { kind: 'plugin-update' } as const;
+      notifyInfo(title, body, action);
       if (!isComponentUpdateNotificationSuppressed()) {
-        void invoke('show_update_notification', { title, body, action: 'settings-plugin-update' }).catch(() => {});
+        void invoke('show_update_notification', { title, body, action }).catch(() => {});
       }
     }
     return updates;
@@ -150,12 +151,12 @@ export async function installPluginUpdate(pluginId: string): Promise<PluginInsta
       pluginId: result.pluginId,
       version: result.version,
     });
-    // 应用内 toast 不带 action：用户已在设置页看到更新完成，带 action 会让 toast 可点击，
-    // 点击后触发 openSettingsPluginUpdate → section focus，出现莫名的 focus outline。
-    // 系统级通知保留 action，供不在应用内的用户点击跳转。
-    notifyInfo(title, body);
+    // Toast 与系统通知使用同一动作：用户仍停留在插件更新区域时执行器只消费提示，
+    // 不会重复滚动或播放异常描边；离开后才跳转定位。
+    const action = { kind: 'plugin-update', pluginId: result.pluginId } as const;
+    notifyInfo(title, body, action);
     if (!isComponentUpdateNotificationSuppressed()) {
-      void invoke('show_update_notification', { title, body, action: 'settings-plugin-update' }).catch(() => {});
+      void invoke('show_update_notification', { title, body, action }).catch(() => {});
     }
     return result;
   } catch (error) {

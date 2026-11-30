@@ -1128,6 +1128,8 @@ export interface BatteryUsageModalProps {
   batteryHistoryEnabled?: boolean;
   aiAnalysisEnabled?: boolean;
   connectedTargets?: readonly BatteryUsageConnectedTarget[];
+  /** 通知携带的历史分组键；优先于名称匹配，避免同名设备误选。 */
+  preferredDeviceKey?: string;
   preferredDeviceName?: string;
   preferredComponentId?: string;
   demoMode?: boolean;
@@ -1160,6 +1162,7 @@ export function BatteryUsageModal({
   batteryHistoryEnabled: providedHistoryEnabled,
   aiAnalysisEnabled: providedAiAnalysisEnabled,
   connectedTargets,
+  preferredDeviceKey,
   preferredDeviceName,
   preferredComponentId,
   demoMode,
@@ -1291,8 +1294,12 @@ export function BatteryUsageModal({
     });
   }, [connectedTargets, response]);
 
-  // 每次打开时，优先定位 Dashboard 当前鼠标的历史记录；手动切换仍保持优先。
-  const preferredDeviceKey = useMemo(() => {
+  // 每次打开时优先定位通知指定的历史分组；名称 + 组件仅作为回退。
+  // 设备已断开时不在可选列表中，此时回退到名称匹配或首项，不伪造历史。
+  const preferredHistoryKey = useMemo(() => {
+    if (preferredDeviceKey && selectableDevices.some((device) => device.key === preferredDeviceKey)) {
+      return preferredDeviceKey;
+    }
     const deviceName = normalizedDeviceName(preferredDeviceName);
     if (!deviceName) return '';
     const matchingDevices = selectableDevices.filter(
@@ -1301,14 +1308,14 @@ export function BatteryUsageModal({
     return matchingDevices.find((device) => device.componentId === preferredComponentId)?.key
       ?? matchingDevices[0]?.key
       ?? '';
-  }, [selectableDevices, preferredDeviceName, preferredComponentId]);
+  }, [selectableDevices, preferredDeviceKey, preferredDeviceName, preferredComponentId]);
 
   // 未显式选择时，定位当前鼠标；没有匹配的旧记录时才回退到第一个。
   // 不让旧范围中的选择键拖垮整个切换器：某台设备在新响应里暂时缺席时，
   // 立即回退到当前鼠标或第一个可用记录。
   const selectedDeviceAvailable = selectableDevices.some((device) => device.key === selectedDeviceKey);
   const effectiveDeviceKey = (selectedDeviceAvailable ? selectedDeviceKey : '')
-    || preferredDeviceKey
+    || preferredHistoryKey
     || selectableDevices[0]?.key
     || '';
 

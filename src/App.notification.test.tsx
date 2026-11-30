@@ -13,7 +13,7 @@ import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { OVERLAY_ROOT_ID } from './overlay';
-import { notifyInfo } from './notify';
+import { notifyInfo, type NotificationAction } from './notify';
 
 const { eventCallbacks, invokeMock, listenMock } = vi.hoisted(() => ({
   eventCallbacks: new Map<string, (event: { payload: unknown }) => void>(),
@@ -61,6 +61,9 @@ beforeEach(() => {
     if (command === 'relaunch_app') {
       return Promise.resolve();
     }
+    if (command === 'notification_frontend_ready') {
+      return Promise.resolve(null);
+    }
     return Promise.reject(new Error('not mocked'));
   });
 });
@@ -94,14 +97,21 @@ async function enterDemoMode() {
 }
 
 /// 等待通知出现并返回通知元素。
-async function dispatchAndWait(action: Parameters<typeof notifyInfo>[2]) {
+async function dispatchAndWait(action?: NotificationAction) {
   notifyInfo('更新提示', '发现新版本', action);
   return screen.findByRole('status');
 }
 
-async function emitTauriEvent(eventName: string) {
+/// 点击通知的可操作正文（Toast 与原生通知共用同一动作执行器）。
+function clickNotificationAction(notification: HTMLElement) {
+  const actionButton = notification.querySelector('.app-notification-action') as HTMLButtonElement | null;
+  if (actionButton) fireEvent.click(actionButton);
+  else fireEvent.click(notification);
+}
+
+async function emitTauriEvent(eventName: string, payload: unknown = null) {
   await waitFor(() => expect(eventCallbacks.has(eventName)).toBe(true));
-  act(() => eventCallbacks.get(eventName)?.({ payload: null }));
+  act(() => eventCallbacks.get(eventName)?.({ payload }));
 }
 
 describe('托盘导航状态重置', () => {
@@ -212,16 +222,14 @@ describe('托盘导航状态重置', () => {
   });
 });
 
-describe('ITERATION-009 §4.1: 通知 action 路由', () => {
+describe('通知 action 路由（Toast 与原生共用）', () => {
   it('Local AI toast → settings local AI section', async () => {
     await enterDemoMode();
-    const notification = await dispatchAndWait('settings-local-ai-update');
-    fireEvent.click(notification);
-    // 切到 Settings 页
+    const notification = await dispatchAndWait({ kind: 'local-ai-update' });
+    clickNotificationAction(notification);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '设置' })).toHaveClass('nav-link active');
     });
-    // 滚动目标元素存在（id 由 Settings.tsx focus effect 渲染）
     await waitFor(() => {
       expect(document.getElementById('settings-local-ai-section')).not.toBeNull();
     });
@@ -229,8 +237,8 @@ describe('ITERATION-009 §4.1: 通知 action 路由', () => {
 
   it('Plugin toast → settings plugin section', async () => {
     await enterDemoMode();
-    const notification = await dispatchAndWait('settings-plugin-update');
-    fireEvent.click(notification);
+    const notification = await dispatchAndWait({ kind: 'plugin-update' });
+    clickNotificationAction(notification);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '设置' })).toHaveClass('nav-link active');
     });
@@ -241,13 +249,11 @@ describe('ITERATION-009 §4.1: 通知 action 路由', () => {
 
   it('App update toast → About update', async () => {
     await enterDemoMode();
-    const notification = await dispatchAndWait('about-update');
-    fireEvent.click(notification);
-    // 切到 About 页（nav-about 按钮变为 active）
+    const notification = await dispatchAndWait({ kind: 'about-update' });
+    clickNotificationAction(notification);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '关于 Mira' })).toHaveClass('nav-link nav-about active');
     });
-    // 滚动目标元素存在
     await waitFor(() => {
       expect(document.getElementById('about-update-section')).not.toBeNull();
     });
@@ -255,68 +261,93 @@ describe('ITERATION-009 §4.1: 通知 action 路由', () => {
 
   it('Battery toast → battery usage', async () => {
     await enterDemoMode();
-    const notification = await dispatchAndWait('battery-usage');
-    fireEvent.click(notification);
-    // BatteryUsageModal 打开
+    const notification = await dispatchAndWait({ kind: 'battery-usage' });
+    clickNotificationAction(notification);
     await screen.findByRole('dialog', { name: '电量使用情况' });
   });
 
-  it('Relaunch → relaunch', async () => {
+  it('过期的重启通知不会重启，回退到关于页更新区域', async () => {
     await enterDemoMode();
-    const notification = await dispatchAndWait('relaunch');
-    fireEvent.click(notification);
-    // relaunchAfterUpdate 内部调用自定义的 relaunch_app 命令
+    const notification = await dispatchAndWait({ kind: 'relaunch', version: '9.9.9' });
+    clickNotificationAction(notification);
     await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith('relaunch_app');
+      expect(screen.getByRole('button', { name: '关于 Mira' })).toHaveClass('nav-link nav-about active');
     });
+    expect(invokeMock).not.toHaveBeenCalledWith('relaunch_app');
   });
 
   it('close button → only close, no navigation', async () => {
     await enterDemoMode();
-    const notification = await dispatchAndWait('about-update');
-    // 当前在 dashboard
+    const notification = await dispatchAndWait({ kind: 'about-update' });
     expect(screen.getByRole('button', { name: '设备' })).toHaveClass('nav-link active');
-    // 点击关闭按钮
     const closeBtn = notification.querySelector('button[aria-label="关闭通知"]') as HTMLButtonElement;
     expect(closeBtn).not.toBeNull();
     fireEvent.click(closeBtn);
-    // 通知消失
     await waitFor(() => {
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
-    // 仍在 dashboard，未跳转到 About
     expect(screen.getByRole('button', { name: '设备' })).toHaveClass('nav-link active');
     expect(screen.getByRole('button', { name: '关于 Mira' })).not.toHaveClass('active');
   });
 
-  it('modal open → action disabled, click does not navigate', async () => {
+  it('普通 Modal 打开时点击通知会先收起临时浮层再导航', async () => {
     await enterDemoMode();
-    // 打开 DeviceDetails Modal
     fireEvent.click(screen.getByRole('button', { name: '全部读数' }));
     await screen.findByRole('dialog', { name: '全部读数' });
-    // 发送带跳转动作的通知
-    notifyInfo('更新提示', '发现新版本', 'about-update');
+    notifyInfo('更新提示', '发现新版本', { kind: 'about-update' });
     const notification = await screen.findByRole('status');
-    expect(notification.hasAttribute('data-action-disabled')).toBe(true);
-    // 点击通知不应触发跳转
-    fireEvent.click(notification);
-    // Modal 仍在（未跳转），About 页面未渲染（无 about-update-section）
-    expect(screen.getByRole('dialog', { name: '全部读数' })).toBeInTheDocument();
-    expect(document.getElementById('about-update-section')).toBeNull();
+    clickNotificationAction(notification);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '全部读数' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '关于 Mira' })).toHaveClass('nav-link nav-about active');
+    });
+  });
+
+  it('夜间模式原生通知点击 → 设置夜间模式区域', async () => {
+    await enterDemoMode();
+    await emitTauriEvent('notification-action', { kind: 'settings-section', section: 'night-mode' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '设置' })).toHaveClass('nav-link active');
+      expect(document.getElementById('settings-night-light-section')).not.toBeNull();
+    });
+  });
+
+  it('电量原生通知点击 → 打开电量弹窗并携带对象信息', async () => {
+    await enterDemoMode();
+    await emitTauriEvent('notification-action', {
+      kind: 'battery-usage',
+      deviceKey: 'history-key:mouse',
+      deviceName: 'Mira Mouse',
+      componentId: 'mouse',
+    });
+    await screen.findByRole('dialog', { name: '电量使用情况' });
+  });
+
+  it('前端就绪前的真实点击由 notification_frontend_ready 取走并执行', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'notification_frontend_ready') {
+        return Promise.resolve({ kind: 'settings-section', section: 'autostart' });
+      }
+      if (command === 'about_info') return new Promise(() => {});
+      return Promise.reject(new Error('not mocked'));
+    });
+    await enterDemoMode();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '设置' })).toHaveClass('nav-link active');
+      expect(document.getElementById('settings-autostart-section')).not.toBeNull();
+    });
   });
 });
 
-describe('ITERATION-009 §4.2: macOS 伪点击机制已移除', () => {
-  it('窗口聚焦不再触发 take_pending_notification_action 调用', async () => {
+describe('原生通知不会伪造点击', () => {
+  it('普通窗口聚焦不再消费任何待处理动作', async () => {
     await enterDemoMode();
-    // 派发一条带 action 的通知
-    notifyInfo('更新提示', '发现新版本', 'about-update');
+    notifyInfo('更新提示', '发现新版本', { kind: 'about-update' });
     await screen.findByRole('status');
-    // 模拟窗口聚焦事件
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    // 不应调用 take_pending_notification_action（命令已被移除）
     expect(invokeMock).not.toHaveBeenCalledWith('take_pending_notification_action');
+    expect(screen.getByRole('button', { name: '设备' })).toHaveClass('nav-link active');
   });
 });

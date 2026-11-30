@@ -41,6 +41,11 @@ export function appUpdateState(): AppUpdateState {
   return state;
 }
 
+/** 通知点击重启前校验：只有当前确实安装了待重启版本（且版本匹配）才允许重启。 */
+export function isRelaunchNotificationCurrent(version?: string): boolean {
+  return state.phase === 'installed' && (!version || state.version === version);
+}
+
 export function onAppUpdateState(listener: (state: AppUpdateState) => void): () => void {
   const handler = (event: Event) => listener((event as CustomEvent<AppUpdateState>).detail);
   target.addEventListener('change', handler);
@@ -73,8 +78,9 @@ export async function checkForAppUpdate(automatic = false): Promise<void> {
     if (automatic && !automaticInstallRequested) {
       const title = i18n.t('notification.updateFound.title');
       const body = i18n.t('notification.updateFound.body', { version: update.version });
-      notifyInfo(title, body, 'about-update');
-      void invoke('show_update_notification', { title, body, action: 'about-update' }).catch(() => {});
+      const action = { kind: 'about-update' } as const;
+      notifyInfo(title, body, action);
+      void invoke('show_update_notification', { title, body, action }).catch(() => {});
     }
   } catch (error) {
     publish({ phase: 'error', downloadedBytes: 0, error: friendlyUpdateError(error) });
@@ -147,8 +153,9 @@ export async function installAppUpdate(): Promise<void> {
     // 无论手动还是自动安装都发送，覆盖用户在下载过程中切走、应用在后台等场景。
     const title = i18n.t('notification.updateInstalled.title');
     const body = i18n.t('notification.updateInstalled.body');
-    notifyInfo(title, body, 'relaunch');
-    void invoke('show_update_notification', { title, body, action: 'relaunch' }).catch(() => {});
+    const action = { kind: 'relaunch', version: state.version } as const;
+    notifyInfo(title, body, action);
+    void invoke('show_update_notification', { title, body, action }).catch(() => {});
   } catch (error) {
     publish({ ...state, phase: 'error', downloadedBytes, totalBytes, error: friendlyUpdateError(error) });
     throw error;
@@ -187,6 +194,6 @@ export function remindInstalledUpdateOnShown(): void {
   notifyInfo(
     i18n.t('notification.updateInstalled.title'),
     i18n.t('notification.updateInstalled.body'),
-    'relaunch',
+    { kind: 'relaunch', version: state.version },
   );
 }

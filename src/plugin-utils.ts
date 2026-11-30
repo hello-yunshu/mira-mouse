@@ -23,7 +23,7 @@ export async function exportDiagnostics(): Promise<string | undefined> {
     const data = await invoke<unknown>('export_diagnostics');
     return JSON.stringify(data, null, 2);
   } catch (err) {
-    notifyError(i18n.t('notification.exportFailed'), String(err));
+    notifyError(i18n.t('notification.exportFailed'), String(err), { kind: 'logs' });
     return undefined;
   }
 }

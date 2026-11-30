@@ -87,9 +87,10 @@ export async function checkForLocalAiUpdates(automatic = false): Promise<LocalAi
         (item) => `${localAiComponentLabel(item.component)} v${item.availableVersion}`,
       ));
       const body = i18n.t('notification.localAiUpdateFound.body', { components });
-      notifyInfo(title, body, 'settings-local-ai-update');
+      const action = { kind: 'local-ai-update' } as const;
+      notifyInfo(title, body, action);
       if (!isComponentUpdateNotificationSuppressed()) {
-        void invoke('show_update_notification', { title, body, action: 'settings-local-ai-update' }).catch(() => {});
+        void invoke('show_update_notification', { title, body, action }).catch(() => {});
       }
     }
     return updates ?? [];
@@ -170,12 +171,11 @@ export async function installLocalAiUpdate(): Promise<LocalAiInstallResult> {
     const body = i18n.t('notification.localAiUpdateInstalled.body', {
       components: formatLocalAiComponentList(updatedParts),
     });
-    // 应用内 toast 不带 action：用户已在设置页看到更新完成，带 action 会让 toast 可点击，
-    // 点击后触发 openSettingsLocalAiUpdate → section focus，出现莫名的 focus outline。
-    // 系统级通知保留 action，供不在应用内的用户点击跳转。
-    notifyInfo(title, body);
+    // Toast 与系统通知共用动作；仍停留在 AI 引擎设置区域时只消费提示。
+    const action = { kind: 'local-ai-update' } as const;
+    notifyInfo(title, body, action);
     if (!isComponentUpdateNotificationSuppressed()) {
-      void invoke('show_update_notification', { title, body, action: 'settings-local-ai-update' }).catch(() => {});
+      void invoke('show_update_notification', { title, body, action }).catch(() => {});
     }
     void nextStatus;
     return result;

@@ -44,36 +44,46 @@ key = capabilityId : zoneId-or-root : fieldId
 
 ### Action 列表（单一来源）
 
-应用内 Toast 与系统通知共享以下 action 集合：
+应用内 Toast 与系统通知共用同一份类型化动作契约（`src/notify.ts` 的
+`NotificationAction`，Rust 侧为 `notifications::NotificationAction`）：
 
-| Action                       | 行为                                              | 平台              |
-|------------------------------|---------------------------------------------------|-------------------|
-| `settings-plugin-update`     | 切换到 Settings → 聚焦插件更新区域                | All               |
-| `settings-local-ai-update`   | 切换到 Settings → 聚焦 Local AI 更新区域          | All               |
-| `about-update`               | 切换到 About → 聚焦应用更新区域                   | All               |
-| `battery-usage`              | 打开 Battery Usage modal                          | All               |
-| `relaunch`                   | 直接重启应用以完成更新                            | All               |
-| `close`                      | 仅关闭 Toast / 通知，不触发跳转                   | All               |
+| Action `kind`         | 附加字段                                         | 行为                                                        |
+|-----------------------|--------------------------------------------------|-------------------------------------------------------------|
+| `about-update`        | —                                                | 切换到 About → 聚焦应用更新区域                             |
+| `relaunch`            | `version?`                                       | 当前已安装版本匹配时重启；过期点击回退到 About 更新区域     |
+| `plugin-update`       | `pluginId?`                                      | 切换到 Settings → Plugins → 插件更新区域                    |
+| `local-ai-update`     | `component?`                                     | 切换到 Settings → Plugins → Local AI 区域                   |
+| `battery-usage`       | `deviceKey?` / `deviceName?` / `componentId?`    | 打开 Battery Usage Modal，优先按历史分组键定位对象          |
+| `settings-section`    | `section`：`night-mode` / `autostart` / `battery-history` / `config` / `scan` / `general` | 切换到 Settings 对应标签并滚动聚焦区块 |
+| `device`              | `deviceKey?`                                     | 返回设备首页；无法精确定位时进入设备概览                     |
+| `logs`                | —                                                | 进入日志与诊断页；已在该页时只消费提示                       |
+
+不带 action 的通知是纯结果反馈（复制成功、导出成功、已在上下文内的 Modal 错误等），
+点击不会导航；关闭按钮与超时也不会触发动作。
 
 ### 系统通知行为
 
-桌面系统通知支持 native action：
+- 原生通知统一经 `notifications::show` 发送，使用 `tauri-plugin-notification`
+  的 `on_action`：正文点击（`tap`）与已注册的“打开”动作都会恢复主窗口并 emit
+  `notification-action`（payload 为上述动作对象）。
+- 平台差异：Windows 正文点击返回 `Default`、Linux 返回 `default` action、
+  macOS 使用主按钮动作；三者均由插件归一化为 `tap` / 注册动作。
+- `__closed`、超时、关闭不会触达前端；普通窗口聚焦或托盘恢复也不会读取历史动作。
+- 前端完成 `notification-action` 订阅后调用 `notification_frontend_ready`，
+  取走监听就绪前的最后一次真实点击（不持久化，至多一条）。
+- 平台限制：应用完全退出后，macOS / Windows 无法把系统通知中心的“稍后点击”
+  唤醒到本进程；点击只在通知可见且应用仍在运行时可靠路由。
 
-- 点击通知 → focus 主窗口 → emit 对应事件 → 路由到 action 行为；
-- `notification_action_to_event` 纯函数统一 action 到事件的映射；
-- 关闭通知或超时不触发 action。
-- macOS 使用 `notify-rust` 的通知响应回调；不监听窗口 focus，避免把用户主动
-  打开 Mira 误判为通知点击。
+### Modal 与通知的交互
 
-### Modal 打开时禁用跳转
-
-任何 modal 打开时，Toast 的 onClick 不触发跳转，仅关闭 Toast。
-关闭按钮永远不触发跳转。
+普通临时浮层（详情、电量、自定义 Popover）在通知跳转前先收起，再由统一的
+动作执行器导航。确认类操作只关闭界面，不会被通知自动确认；已经在目标区域时
+只消费通知，不重复滚动或播放 Beam。
 
 ### 托盘失败通知本地化
 
 hidden 启动托盘构建失败的系统通知使用当前有效语言，中英文都有完整
-title/body，不在 Rust 中硬编码整段英文。
+title/body；点击进入日志与诊断页，同时保留原有窗口 reveal fail-safe。
 
 ---
 

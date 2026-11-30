@@ -14,6 +14,7 @@ mod local_ai_controller;
 mod local_ai_runtime;
 mod local_ai_update;
 mod logging;
+mod notifications;
 mod pointer_activity;
 mod tray;
 mod unlock_watcher;
@@ -50,7 +51,6 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, Theme, WebviewWindow,
 };
-use tauri_plugin_notification::NotificationExt;
 
 type CachedPlugins = Vec<(
     PackageInspection,
@@ -2190,12 +2190,15 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                     "[mira] night mode: failed to turn off mouse lighting: {error}"
                                 );
                                 if can_notify {
-                                    let _ = app
-                                        .notification()
-                                        .builder()
-                                        .title(tr_night_mode_title(lang))
-                                        .body(tr_night_mode_off_failed(lang, &error))
-                                        .show();
+                                    notifications::show_and_log(
+                                        app,
+                                        tr_night_mode_title(lang),
+                                        &tr_night_mode_off_failed(lang, &error),
+                                        Some(notifications::NotificationAction::SettingsSection {
+                                            section: "night-mode".into(),
+                                        }),
+                                        "night-mode::notification",
+                                    );
                                     did_notify = true;
                                 }
                                 any_failed = true;
@@ -2257,12 +2260,15 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                             Err(error) => {
                                 eprintln!("[mira] night mode: failed to turn off receiver lighting: {error}");
                                 if can_notify {
-                                    let _ = app
-                                        .notification()
-                                        .builder()
-                                        .title(tr_night_mode_title(lang))
-                                        .body(tr_night_mode_off_failed_receiver(lang, &error))
-                                        .show();
+                                    notifications::show_and_log(
+                                        app,
+                                        tr_night_mode_title(lang),
+                                        &tr_night_mode_off_failed_receiver(lang, &error),
+                                        Some(notifications::NotificationAction::SettingsSection {
+                                            section: "night-mode".into(),
+                                        }),
+                                        "night-mode::notification",
+                                    );
                                     did_notify = true;
                                 }
                                 any_failed = true;
@@ -2373,12 +2379,15 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                 "[mira] night mode: failed to restore mouse lighting: {error}"
                             );
                             if can_notify {
-                                let _ = app
-                                    .notification()
-                                    .builder()
-                                    .title(tr_night_mode_title(lang))
-                                    .body(tr_night_mode_restore_failed(lang, &error))
-                                    .show();
+                                notifications::show_and_log(
+                                    app,
+                                    tr_night_mode_title(lang),
+                                    &tr_night_mode_restore_failed(lang, &error),
+                                    Some(notifications::NotificationAction::SettingsSection {
+                                        section: "night-mode".into(),
+                                    }),
+                                    "night-mode::notification",
+                                );
                                 did_notify = true;
                             }
                             any_failed = true;
@@ -2441,12 +2450,15 @@ fn apply_night_mode_transition(app: &AppHandle, target_phase: NightPhase) {
                                 "[mira] night mode: failed to restore receiver lighting: {error}"
                             );
                             if can_notify {
-                                let _ = app
-                                    .notification()
-                                    .builder()
-                                    .title(tr_night_mode_title(lang))
-                                    .body(tr_night_mode_restore_failed_receiver(lang, &error))
-                                    .show();
+                                notifications::show_and_log(
+                                    app,
+                                    tr_night_mode_title(lang),
+                                    &tr_night_mode_restore_failed_receiver(lang, &error),
+                                    Some(notifications::NotificationAction::SettingsSection {
+                                        section: "night-mode".into(),
+                                    }),
+                                    "night-mode::notification",
+                                );
                                 did_notify = true;
                             }
                             any_failed = true;
@@ -11490,13 +11502,21 @@ fn read_device_once(app: &AppHandle, plan: ReadPlan) {
                     );
                     if !alerts.is_empty() {
                         let lang = effective_language(&settings.language);
-                        for (_key, device_name) in alerts {
-                            let _ = app
-                                .notification()
-                                .builder()
-                                .title(tr_abnormal_drain_title(lang))
-                                .body(tr_abnormal_drain_body(lang, &device_name))
-                                .show();
+                        for (key, device_name) in alerts {
+                            let component_id = key
+                                .rsplit_once(':')
+                                .map(|(_, component)| component.to_string());
+                            notifications::show_and_log(
+                                app,
+                                tr_abnormal_drain_title(lang),
+                                &tr_abnormal_drain_body(lang, &device_name),
+                                Some(notifications::NotificationAction::BatteryUsage {
+                                    device_key: Some(key),
+                                    device_name: Some(device_name),
+                                    component_id,
+                                }),
+                                "battery::abnormal-drain-notification",
+                            );
                         }
                         // 持久化节流状态：重启后 24h 内不重复通知。
                         let _ = state.abnormal_drain_notify.save_to_disk(app);
@@ -11528,12 +11548,19 @@ fn read_device_once(app: &AppHandle, plan: ReadPlan) {
                 if notify {
                     if let Some(percent) = battery_value {
                         let lang = effective_language(&settings.language);
-                        let _ = app
-                            .notification()
-                            .builder()
-                            .title(tr_low_battery_title(lang))
-                            .body(tr_low_battery_body(lang, threshold, percent))
-                            .show();
+                        let (device_name, device_key) =
+                            battery_history::notification_battery_target(&snapshot, "mouse");
+                        notifications::show_and_log(
+                            app,
+                            tr_low_battery_title(lang),
+                            &tr_low_battery_body(lang, threshold, percent),
+                            Some(notifications::NotificationAction::BatteryUsage {
+                                device_key: Some(device_key),
+                                device_name: Some(device_name),
+                                component_id: Some("mouse".into()),
+                            }),
+                            "battery::low-battery-notification",
+                        );
                     }
                 }
             }
@@ -13698,128 +13725,26 @@ fn hide_to_tray(app: tauri::AppHandle) {
     hide_main_window_to_tray(&app);
 }
 
-/// ITERATION-009 §4.3：通知 action → 前端事件名的纯函数映射。
-/// Windows/Linux `wait_for_action` 收到点击后由此函数决定 emit 哪个事件，
-/// macOS 方案 B 不使用此映射（系统通知仅提醒，不路由点击）。
-/// 返回 `None` 表示未知 action 或 `__closed`（用户关闭通知），不跳转。
-#[allow(dead_code)]
-fn notification_action_to_event(action: &str) -> Option<&'static str> {
-    match action {
-        "about-update" => Some("navigate-about-update"),
-        "settings-plugin-update" => Some("navigate-plugin-update"),
-        "settings-local-ai-update" => Some("navigate-local-ai-update"),
-        "battery-usage" => Some("open-battery-usage"),
-        "relaunch" => Some("relaunch-after-update"),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod notification_action_tests {
-    use super::*;
-
-    #[test]
-    fn about_update_routes_to_navigate_event() {
-        assert_eq!(
-            notification_action_to_event("about-update"),
-            Some("navigate-about-update")
-        );
-    }
-
-    #[test]
-    fn plugin_update_routes_to_navigate_event() {
-        assert_eq!(
-            notification_action_to_event("settings-plugin-update"),
-            Some("navigate-plugin-update")
-        );
-    }
-
-    #[test]
-    fn local_ai_update_routes_to_navigate_event() {
-        assert_eq!(
-            notification_action_to_event("settings-local-ai-update"),
-            Some("navigate-local-ai-update")
-        );
-    }
-
-    #[test]
-    fn battery_usage_routes_to_open_battery_usage_event() {
-        assert_eq!(
-            notification_action_to_event("battery-usage"),
-            Some("open-battery-usage")
-        );
-    }
-
-    #[test]
-    fn unknown_action_returns_none() {
-        assert_eq!(notification_action_to_event("unknown-action"), None);
-    }
-
-    #[test]
-    fn closed_marker_returns_none() {
-        // `__closed` 由调用方在 wait_for_action 闭包中提前过滤，
-        // 但纯函数本身也应对此返回 None 以保证健壮。
-        assert_eq!(notification_action_to_event("__closed"), None);
-    }
-
-    #[test]
-    fn empty_string_returns_none() {
-        assert_eq!(notification_action_to_event(""), None);
-    }
-}
-
-/// 发送原生系统通知，可选地携带点击跳转动作。
-/// `action` 支持更新页跳转、设置区跳转、电量详情和 `"relaunch"` 重启动作。
-/// - 所有桌面平台：`notify-rust` 的 `wait_for_action` 处理系统通知点击并 emit 事件。
+/// 发送原生系统通知，可选地携带类型化点击动作。
+///
+/// 所有桌面平台统一走 `tauri-plugin-notification`：正文点击（`tap`）与
+/// 已注册的打开动作都会恢复主窗口并 emit `notification-action`。
 #[tauri::command]
 fn show_update_notification(
     app: tauri::AppHandle,
-    state: tauri::State<SessionState>,
     title: String,
     body: String,
-    action: Option<String>,
+    action: Option<notifications::NotificationAction>,
 ) -> Result<(), String> {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "windows",
-        all(unix, not(target_os = "macos"))
-    ))]
-    {
-        let _ = &state;
-        #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
-        let identifier = app.config().identifier.clone();
-        let navigate = action.clone();
-        std::thread::spawn(move || {
-            let mut notification = notify_rust::Notification::new();
-            notification
-                .summary(&title)
-                .body(&body)
-                .timeout(notify_rust::Timeout::Never);
-            #[cfg(target_os = "windows")]
-            notification.app_id(&identifier);
-            #[cfg(all(unix, not(target_os = "macos")))]
-            notification.appname(&identifier);
-            match notification.show() {
-                Ok(handle) => {
-                    if let Some(action) = navigate {
-                        handle.wait_for_action(|action_kind| {
-                            if action_kind != "__closed" {
-                                if let Some(event) = notification_action_to_event(&action) {
-                                    focus_main(app.get_webview_window("main"));
-                                    let _ = app.emit(event, ());
-                                }
-                            }
-                        });
-                    }
-                }
-                Err(error) => app.state::<SessionState>().log_error(
-                    "updater::notification",
-                    format!("update notification failed: {error}"),
-                ),
-            }
-        });
-        Ok(())
-    }
+    notifications::show(&app, &title, &body, action)
+}
+
+/// 前端完成通知动作监听后调用：返回监听就绪前发生的最后一次真实点击。
+#[tauri::command]
+fn notification_frontend_ready(
+    state: tauri::State<notifications::NotificationState>,
+) -> Option<notifications::NotificationAction> {
+    state.mark_frontend_ready()
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -15550,6 +15475,10 @@ pub fn run() {
             let startup_settings = cached_settings(app.handle());
             let launch_intent = classify_launch_intent(&process_launch_args());
             refresh_autostart_entry_if_enabled(app.handle());
+            // 系统通知点击路由必须早于任何后台通知发送（含托盘失败 fail-safe）。
+            notifications::setup(app.handle()).map_err(|error| {
+                std::io::Error::other(format!("notification setup failed: {error}"))
+            })?;
 
             // 初始化统一日志服务：在所有其他子系统之前，让后续关键事件可被记录。
             // 失败不阻塞启动：LogService 内部已有降级路径。
@@ -15728,12 +15657,14 @@ pub fn run() {
                     let lang = effective_language(&cached_settings(&app_handle).language);
                     let title = tr_tray_failure_title(lang);
                     let body = tr_tray_failure_body(lang);
-                    std::thread::spawn(move || {
-                        let _ = app_handle.notification().builder()
-                            .title(title)
-                            .body(body)
-                            .show();
-                    });
+                    // 点击进入日志/诊断页；窗口 reveal 仍由下方 fail-safe 完成。
+                    notifications::show_and_log(
+                        &app_handle,
+                        title,
+                        body,
+                        Some(notifications::NotificationAction::Logs),
+                        "tray::notification",
+                    );
                 }
             }
 
@@ -15924,6 +15855,7 @@ pub fn run() {
             settings_set,
             hide_to_tray,
             show_update_notification,
+            notification_frontend_ready,
             relaunch_app,
             export_diagnostics,
             plugin_locales,

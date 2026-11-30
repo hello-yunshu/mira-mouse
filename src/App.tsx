@@ -64,7 +64,7 @@ import {
   summaryMaxForCapability,
   simulateDemoMutation,
 } from './pluginAdapter';
-import { onAppNotification, notifyError, notifySuccess, type AppNotification } from './notify';
+import { onAppNotification, notifyError, notifySuccess, type AppNotification, type NotificationAction } from './notify';
 import {
   ATTENTION_PRIORITY,
   AttentionBeamLayer,
@@ -86,7 +86,7 @@ import {
   type ZoneLightingState,
 } from './attention';
 import { useScrollFadeState } from './useScrollOverflow';
-import { appUpdateState, relaunchAfterUpdate, startAutomaticAppUpdateCheck, recordUpdateReminderDismissed, recordUpdateReminderIgnored, remindInstalledUpdateOnShown } from './updater';
+import { appUpdateState, isRelaunchNotificationCurrent, relaunchAfterUpdate, startAutomaticAppUpdateCheck, recordUpdateReminderDismissed, recordUpdateReminderIgnored, remindInstalledUpdateOnShown } from './updater';
 import { pluginUpdateState, startAutomaticPluginUpdateCheck } from './plugin-updater';
 import { localAiUpdateState, startAutomaticLocalAiUpdateCheck } from './local-ai-updater';
 import { initUpdatePriorityCoordinator } from './update-priority';
@@ -95,10 +95,10 @@ import { segmentedIndicatorStyle } from './segmentedControl';
 import { invalidateAboutInfo, loadAboutInfo, loadAppSettings } from './runtime-data-cache';
 import {
   dismissTransientSurfaces,
+  hasOpenModal,
   Modal,
   OverlayPortal,
   subscribeTransientSurfaceDismiss,
-  useHasOpenModal,
 } from './overlay';
 import { MiraActivityButton, MiraInlineActivity, MiraActivityOverlay } from './activity';
 import {
@@ -3461,9 +3461,10 @@ function Dashboard({
         notifyError(
           i18n.t('notification.mutationUnavailable'),
           i18n.t('notification.mutationUnavailableBody'),
+          { kind: 'device' },
         );
       } else {
-        notifyError(i18n.t('notification.writeFailed'), i18n.t('notification.writeFailedBody', { error: errorString }));
+        notifyError(i18n.t('notification.writeFailed'), i18n.t('notification.writeFailedBody', { error: errorString }), { kind: 'device' });
       }
       invoke('device_refresh').catch(() => {});
     } finally {
@@ -4283,7 +4284,7 @@ function resolveNotificationBeam(notification: AppNotification, currentView: Vie
   const target = (kind: 'app' | 'plugin' | 'local-ai') =>
     resolveUpdateAttentionTarget(kind, { view: attentionView, settingsTab: currentSettingsTab });
 
-  switch (notification.action) {
+  switch (notification.action?.kind) {
     case 'about-update': {
       if (target('app') !== 'notification') return undefined;
       const state = appUpdateState();
@@ -4315,7 +4316,7 @@ function resolveNotificationBeam(notification: AppNotification, currentView: Vie
         priority: ATTENTION_PRIORITY['restart-required'],
       };
     }
-    case 'settings-plugin-update': {
+    case 'plugin-update': {
       if (target('plugin') !== 'notification') return undefined;
       const info = pluginUpdateState().updates.find((item) => item.updateAvailable);
       if (!info?.availableVersion) return undefined;
@@ -4331,7 +4332,7 @@ function resolveNotificationBeam(notification: AppNotification, currentView: Vie
         priority: ATTENTION_PRIORITY['update-available'],
       };
     }
-    case 'settings-local-ai-update': {
+    case 'local-ai-update': {
       if (target('local-ai') !== 'notification') return undefined;
       const info = localAiUpdateState().updates.find((item) => item.updateAvailable);
       if (!info?.availableVersion) return undefined;
@@ -4440,6 +4441,12 @@ export default function App() {
   const [aboutFocusToken, setAboutFocusToken] = useState(0);
   const [settingsPluginFocusToken, setSettingsPluginFocusToken] = useState(0);
   const [settingsLocalAiFocusToken, setSettingsLocalAiFocusToken] = useState(0);
+  // 通用设置区块定位请求（夜间模式 / 自动启动 / 电量历史 / 配置 / 扫描）。
+  const [settingsSectionFocus, setSettingsSectionFocus] = useState<{
+    section: string;
+    tab: SettingsTab;
+    token: number;
+  }>();
   const [demoMode, setDemoMode] = useState(pureWeb);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [appNotification, setAppNotification] = useState<AppNotification>();
@@ -4449,6 +4456,12 @@ export default function App() {
   const [appNotificationAttentionEventKey, setAppNotificationAttentionEventKey] = useState<string>();
   const [showBatteryUsage, setShowBatteryUsage] = useState(false);
   const [batteryUsageSession, setBatteryUsageSession] = useState(0);
+  // 通知指定的电量对象；为空时回退到当前 Dashboard 设备。
+  const [batteryUsagePreference, setBatteryUsagePreference] = useState<{
+    deviceKey?: string;
+    deviceName?: string;
+    componentId?: string;
+  }>();
   const [batteryUsageSettings, setBatteryUsageSettings] = useState<{
     batteryHistoryEnabled: boolean;
     aiAnalysisEnabled: boolean;
@@ -4461,9 +4474,12 @@ export default function App() {
   const macPlatform = isMacPlatform();
   const windowsWebPreview = isWindowsWebPreview();
   const fallbackPlatform = !pureWeb && !windowsPlatform && !macPlatform;
-  // Modal 打开期间禁用通知的跳转 / 打开行为（通知本身仍可见、可关闭）。
-  const modalOpen = useHasOpenModal();
-  const notificationActionEnabled = !modalOpen;
+  // 普通临时浮层（Modal / Popover）在通知跳转前收起；确认类操作只关闭界面，
+  // 不会被通知自动执行。原生通知与 Toast 共用这一策略。
+  const dismissOverlaysForNotification = useCallback(() => {
+    if (hasOpenModal()) dismissTransientSurfaces();
+    setShowBatteryUsage(false);
+  }, []);
   const exitDemo = useCallback(() => {
     setDemoMode(false);
     setDevice(undefined);
@@ -4486,9 +4502,32 @@ export default function App() {
     setSettingsLocalAiFocusToken((value) => value + 1);
   }, [navigateTo]);
   const openBatteryUsage = useCallback(() => {
+    setBatteryUsagePreference(undefined);
     setBatteryUsageSession((value) => value + 1);
     setShowBatteryUsage(true);
   }, []);
+  const openBatteryUsageFor = useCallback((target: {
+    deviceKey?: string;
+    deviceName?: string;
+    componentId?: string;
+  }) => {
+    setBatteryUsagePreference(target);
+    setBatteryUsageSession((value) => value + 1);
+    setShowBatteryUsage(true);
+  }, []);
+  const openSettingsSection = useCallback((section: string) => {
+    const tab: SettingsTab = section === 'autostart' || section === 'general'
+      ? 'general'
+      : section === 'scan'
+        ? 'privacy'
+        : 'device';
+    setSettingsSectionFocus((previous) => ({
+      section,
+      tab,
+      token: (previous?.token ?? 0) + 1,
+    }));
+    navigateTo('settings');
+  }, [navigateTo]);
   const syncBatteryUsageSettings = useCallback((settings: {
     batteryHistoryEnabled: boolean;
     aiAnalysisEnabled: boolean;
@@ -4504,9 +4543,6 @@ export default function App() {
 
   const handleTauriEvent = useEffectEvent((eventName: string) => {
     switch (eventName) {
-      case 'navigate-about-update':
-        openAboutUpdate();
-        break;
       case 'navigate-about':
         dismissTransientSurfaces();
         setShowBatteryUsage(false);
@@ -4517,20 +4553,9 @@ export default function App() {
         setShowBatteryUsage(false);
         navigateTo('dashboard');
         break;
-      case 'navigate-plugin-update':
-        openSettingsPluginUpdate();
-        break;
-      case 'navigate-local-ai-update':
-        openSettingsLocalAiUpdate();
-        break;
       case 'open-battery-usage':
         dismissTransientSurfaces();
         openBatteryUsage();
-        break;
-      case 'relaunch-after-update':
-        void relaunchAfterUpdate().catch((err) => {
-          notifyError(t('notification.relaunchFailed'), String(err));
-        });
         break;
       case 'plugin-locales-updated':
         invalidateAboutInfo();
@@ -4550,7 +4575,95 @@ export default function App() {
   const handleSettingsExit = useCallback(() => {
     setSettingsPluginFocusToken(0);
     setSettingsLocalAiFocusToken(0);
+    setSettingsSectionFocus(undefined);
   }, []);
+
+  // Toast 与原生系统通知共用同一动作执行器，避免两套 switch。
+  const executeNotificationAction = useCallback((action: NotificationAction) => {
+    const inSettingsTab = (tab: SettingsTab) => view === 'settings' && visibleSettingsTab === tab;
+    const leaveTransientSurfaces = () => {
+      dismissOverlaysForNotification();
+    };
+    switch (action.kind) {
+      case 'about-update':
+        if (view === 'about') return;
+        leaveTransientSurfaces();
+        openAboutUpdate();
+        return;
+      case 'relaunch': {
+        // 只有当前确实安装了待重启版本才重启；过期的通知安全回退到更新区域。
+        const matchesInstalledUpdate = isRelaunchNotificationCurrent(action.version);
+        if (matchesInstalledUpdate) {
+          void relaunchAfterUpdate().catch((err) => {
+            notifyError(t('notification.relaunchFailed'), String(err), { kind: 'about-update' });
+          });
+          return;
+        }
+        if (view === 'about') return;
+        leaveTransientSurfaces();
+        openAboutUpdate();
+        return;
+      }
+      case 'plugin-update':
+        if (inSettingsTab('plugins')) return;
+        leaveTransientSurfaces();
+        openSettingsPluginUpdate();
+        return;
+      case 'local-ai-update':
+        if (inSettingsTab('plugins')) return;
+        leaveTransientSurfaces();
+        openSettingsLocalAiUpdate();
+        return;
+      case 'battery-usage': {
+        const target = {
+          deviceKey: action.deviceKey,
+          deviceName: action.deviceName,
+          componentId: action.componentId,
+        };
+        const alreadyOpenForTarget = showBatteryUsage
+          && batteryUsagePreference?.deviceKey === target.deviceKey
+          && batteryUsagePreference?.deviceName === target.deviceName
+          && batteryUsagePreference?.componentId === target.componentId;
+        if (alreadyOpenForTarget) return;
+        leaveTransientSurfaces();
+        openBatteryUsageFor(target);
+        return;
+      }
+      case 'settings-section':
+        leaveTransientSurfaces();
+        openSettingsSection(action.section);
+        return;
+      case 'device':
+        leaveTransientSurfaces();
+        navigateTo('dashboard');
+        return;
+      case 'logs':
+        if (view === 'logs') return;
+        leaveTransientSurfaces();
+        navigateTo('logs');
+        return;
+      default:
+        return;
+    }
+  }, [
+    batteryUsagePreference,
+    dismissOverlaysForNotification,
+    navigateTo,
+    openAboutUpdate,
+    openBatteryUsageFor,
+    openSettingsLocalAiUpdate,
+    openSettingsPluginUpdate,
+    openSettingsSection,
+    showBatteryUsage,
+    t,
+    view,
+    visibleSettingsTab,
+  ]);
+  // 原生监听只注册一次；通过 ref 调用最新执行器，避免闭包过期。
+  const executeNotificationActionRef = useRef(executeNotificationAction);
+  useEffect(() => {
+    executeNotificationActionRef.current = executeNotificationAction;
+  }, [executeNotificationAction]);
 
   // ── Attention Beam：通知浮层表面 ──────────────────────────────────────
   // 只保留统一入口 onAppNotification(handleAppNotification)：每条通知只处理
@@ -4584,13 +4697,9 @@ export default function App() {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
     const eventNames = [
-      'navigate-about-update',
       'navigate-about',
       'navigate-dashboard',
-      'navigate-plugin-update',
-      'navigate-local-ai-update',
       'open-battery-usage',
-      'relaunch-after-update',
       'plugin-locales-updated',
       'window-resumed',
     ];
@@ -4602,8 +4711,23 @@ export default function App() {
         })
         .catch(() => {});
     }
-    // 系统通知仅在收到原生点击回调时发出 navigate-* / open-battery-usage；
-    // 不监听窗口聚焦事件，避免把用户主动打开误判为通知点击。
+    // 原生通知点击：正文点击或已注册动作统一携带类型化 payload。
+    void listen<NotificationAction>('notification-action', (event) => {
+      executeNotificationActionRef.current(event.payload);
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else unlisteners.push(unlisten);
+      })
+      .catch(() => {});
+    // 通知监听注册完成后再取走监听就绪前的最后一次真实点击（至多一条）。
+    void invoke<NotificationAction | null>('notification_frontend_ready')
+      .then((pending) => {
+        if (!disposed && pending) executeNotificationActionRef.current(pending);
+      })
+      .catch(() => {});
+    // 普通窗口聚焦 / 托盘恢复不会触发过去未点击的通知；只有真实点击动作
+    // 才会进入 executeNotificationAction。
     return () => {
       disposed = true;
       for (const unlisten of unlisteners) unlisten();
@@ -4618,7 +4742,7 @@ export default function App() {
 
   useEffect(() => {
     if (!appNotification) return;
-    const isRelaunchReminder = appNotification.action === 'relaunch';
+    const isRelaunchReminder = appNotification.action?.kind === 'relaunch';
     const timeout = window.setTimeout(() => {
       if (isRelaunchReminder) recordUpdateReminderIgnored();
       clearAppNotification();
@@ -4760,7 +4884,7 @@ export default function App() {
           setDevice(entryToState(selectedDeviceEntry(nextEntries)));
         }
       })
-      .catch((error) => notifyError(i18n.t('notification.selectDeviceFailed'), String(error)));
+      .catch((error) => notifyError(i18n.t('notification.selectDeviceFailed'), String(error), { kind: 'device' }));
   }, [demoMode]);
 
   const themeColor = device ? declaredAccentColor(device) : undefined;
@@ -4880,7 +5004,7 @@ export default function App() {
           : <Dashboard device={device} deviceEntries={deviceEntries} onDeviceChange={setDevice} onDeviceSelect={selectDevice} onOpenBatteryUsage={openBatteryUsage} pluginLocaleRevision={pluginLocaleRevision} demoMode={demoMode} />;
     }
     if (v === 'settings') {
-      return <SettingsPage initialTab={visibleSettingsTab} onTabChange={setVisibleSettingsTab} previewMode={pureWeb} focusPluginUpdateToken={settingsPluginFocusToken} focusLocalAiUpdateToken={settingsLocalAiFocusToken} onSettingsExit={handleSettingsExit} onNavigateAbout={() => navigateTo('about')} onNavigateLogs={() => navigateTo('logs')} onOpenBatteryUsage={openBatteryUsage} onBatteryUsageSettingsChange={syncBatteryUsageSettings} onThemeChange={setTheme} pluginCapabilities={device?.pluginCapabilities ?? []} writableMutations={device?.writableMutations ?? []} />;
+      return <SettingsPage initialTab={visibleSettingsTab} onTabChange={setVisibleSettingsTab} previewMode={pureWeb} focusPluginUpdateToken={settingsPluginFocusToken} focusLocalAiUpdateToken={settingsLocalAiFocusToken} focusSection={settingsSectionFocus} onSettingsExit={handleSettingsExit} onNavigateAbout={() => navigateTo('about')} onNavigateLogs={() => navigateTo('logs')} onOpenBatteryUsage={openBatteryUsage} onBatteryUsageSettingsChange={syncBatteryUsageSettings} onThemeChange={setTheme} pluginCapabilities={device?.pluginCapabilities ?? []} writableMutations={device?.writableMutations ?? []} />;
     }
     if (v === 'about') {
       return <AboutPage previewMode={pureWeb} focusUpdateToken={aboutFocusToken} onBack={() => navigateTo('settings')} />;
@@ -4949,38 +5073,18 @@ export default function App() {
           batteryHistoryEnabled={batteryUsageSettings?.batteryHistoryEnabled}
           aiAnalysisEnabled={batteryUsageSettings?.aiAnalysisEnabled}
           connectedTargets={batteryUsageConnectedTargets}
-          preferredDeviceName={selectedBatteryUsageTarget?.name}
-          preferredComponentId={selectedBatteryUsageTarget?.componentId}
+          preferredDeviceKey={batteryUsagePreference?.deviceKey}
+          preferredDeviceName={batteryUsagePreference?.deviceName ?? selectedBatteryUsageTarget?.name}
+          preferredComponentId={batteryUsagePreference?.componentId ?? selectedBatteryUsageTarget?.componentId}
           demoMode={demoMode}
         />
     )}
     {appNotification && (
       <OverlayPortal>
         <aside
-          className={`app-notification ${appNotification.kind} ${appNotification.action && notificationActionEnabled ? 'actionable' : ''}`}
+          className={`app-notification ${appNotification.kind} ${appNotification.action ? 'actionable' : ''}`}
           role={appNotification.kind === 'error' ? 'alert' : 'status'}
           aria-live={appNotification.kind === 'error' ? 'assertive' : 'polite'}
-          data-action-disabled={!notificationActionEnabled ? 'true' : undefined}
-          onClick={
-            appNotification.action && notificationActionEnabled
-              ? appNotification.action === 'about-update'
-                ? openAboutUpdate
-                : appNotification.action === 'settings-plugin-update'
-                  ? openSettingsPluginUpdate
-                  : appNotification.action === 'settings-local-ai-update'
-                    ? openSettingsLocalAiUpdate
-                    : appNotification.action === 'battery-usage'
-                      ? openBatteryUsage
-                      : appNotification.action === 'relaunch'
-                        ? () => {
-                          clearAppNotification();
-                          void relaunchAfterUpdate().catch((err) => {
-                            notifyError(t('notification.relaunchFailed'), String(err));
-                          });
-                        }
-                        : undefined
-              : undefined
-          }
         >
           {visibleNotificationBeam && (
             <AttentionBeamLayer
@@ -4988,8 +5092,39 @@ export default function App() {
               request={visibleNotificationBeam}
             />
           )}
-          <div><strong>{appNotification.title}</strong>{appNotification.body && <p>{appNotification.body}</p>}</div>
-          <button type="button" onClick={(event) => { event.stopPropagation(); if (appNotification.action === 'relaunch') recordUpdateReminderDismissed(); clearAppNotification(); }} aria-label={t('dashboard.closeNotification')}><X weight="bold" /></button>
+          <div className="app-notification-content">
+            {appNotification.action ? (
+              <button
+                type="button"
+                className="app-notification-action"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  executeNotificationAction(appNotification.action!);
+                  clearAppNotification();
+                }}
+              >
+                <strong>{appNotification.title}</strong>
+                {appNotification.body && <p>{appNotification.body}</p>}
+              </button>
+            ) : (
+              <>
+                <strong>{appNotification.title}</strong>
+                {appNotification.body && <p>{appNotification.body}</p>}
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className="app-notification-close"
+            onClick={(event) => {
+              event.stopPropagation();
+              if (appNotification.action?.kind === 'relaunch') recordUpdateReminderDismissed();
+              clearAppNotification();
+            }}
+            aria-label={t('dashboard.closeNotification')}
+          >
+            <X weight="bold" />
+          </button>
         </aside>
       </OverlayPortal>
     )}

@@ -1344,7 +1344,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
         path: outcome.path,
       }) + (outcome.truncated ? t('logs.export.truncated') : ''));
     } catch (err) {
-      notifyError(t('notification.exportFailed'), t('logs.export.failed', { error: String(err) }));
+      notifyError(t('notification.exportFailed'), t('logs.export.failed', { error: String(err) }), { kind: 'logs' });
     }
   }, [pureWeb, sourceFilter, minLevel, keyword, t]);
 
@@ -1369,7 +1369,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
         path: outcome.path,
       }));
     } catch (err) {
-      notifyError(t('notification.exportFailed'), t('logs.export.failed', { error: String(err) }));
+      notifyError(t('notification.exportFailed'), t('logs.export.failed', { error: String(err) }), { kind: 'logs' });
     }
   }, [pureWeb, t]);
 
@@ -1392,7 +1392,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
         + (outcome.truncated ? t('logs.export.truncated') : ''),
       );
     } catch (err) {
-      notifyError(t('notification.exportFailed'), t('logs.export.failed', { error: String(err) }));
+      notifyError(t('notification.exportFailed'), t('logs.export.failed', { error: String(err) }), { kind: 'logs' });
     }
   }, [pureWeb, t]);
 
@@ -1408,7 +1408,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
       await navigator.clipboard.writeText(jsonl);
       notifySuccess(t('logs.copy.success', { count: displayedEntries.length }));
     } catch {
-      notifyError(t('logs.copy.failed'));
+      notifyError(t('logs.copy.failed'), undefined, { kind: 'logs' });
     }
   };
 
@@ -1428,9 +1428,9 @@ export function LogPage({ onBack }: { onBack: () => void }) {
     try {
       const result = await clientRef.current.delete(scope);
       if (result.partial && result.error) {
-        notifyError(t('logs.delete.failed'), t('logs.delete.partial', { error: result.error }));
+        notifyError(t('logs.delete.failed'), t('logs.delete.partial', { error: result.error }), { kind: 'logs' });
       } else if (result.error) {
-        notifyError(t('logs.delete.failed'), t('logs.delete.failed', { error: result.error }));
+        notifyError(t('logs.delete.failed'), t('logs.delete.failed', { error: result.error }), { kind: 'logs' });
       } else {
         notifySuccess(t('logs.delete.success', {
           files: result.deletedFiles,
@@ -1441,7 +1441,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
       void refreshStatus();
       void refreshEntries();
     } catch (err) {
-      notifyError(t('logs.delete.failed'), String(err));
+      notifyError(t('logs.delete.failed'), String(err), { kind: 'logs' });
     }
   }, [pureWeb, refreshStatus, refreshEntries, t]);
 
@@ -1454,7 +1454,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
     try {
       await clientRef.current.openLogDir();
     } catch (err) {
-      notifyError(t('logs.openDirFailed'), String(err));
+      notifyError(t('logs.openDirFailed'), String(err), { kind: 'logs' });
     }
   }, [pureWeb, t]);
 
@@ -1477,7 +1477,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
       setDiagnosticDialog((s) => ({ ...s, open: false }));
       void refreshStatus();
     } catch (err) {
-      notifyError(t('logs.diagnostic.startFailed'), String(err));
+      notifyError(t('logs.diagnostic.startFailed'), String(err), { kind: 'logs' });
     }
   }, [pureWeb, refreshStatus, t]);
 
@@ -1494,7 +1494,7 @@ export function LogPage({ onBack }: { onBack: () => void }) {
       setDiagnosticRemaining(null);
       void refreshStatus();
     } catch (err) {
-      notifyError(t('logs.diagnostic.stopFailed'), String(err));
+      notifyError(t('logs.diagnostic.stopFailed'), String(err), { kind: 'logs' });
     }
   }, [pureWeb, refreshStatus, t]);
 

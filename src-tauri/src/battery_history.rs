@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use chrono::{DateTime, Duration, Local, Timelike, Utc};
-use mira_core::{Connection, PluginCapability};
+use mira_core::{Connection, DeviceSnapshot, PluginCapability};
 use mira_protocol::DeviceContextSnapshot;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -684,6 +684,30 @@ fn sample_device_key(sample: &BatterySample) -> String {
         sample_history_device_group_id(sample),
         sample.component_id
     )
+}
+
+/// 宿主通知（如低电量）使用的历史目标：返回 `(device_name, key)`。
+///
+/// 与采样写入共用身份组/名称归一化规则，生成的 key 与
+/// `battery_history_get` 返回的 `devices[].key` 一致，避免按名称跨设备误选。
+pub fn notification_battery_target(
+    snapshot: &DeviceSnapshot,
+    component_id: &str,
+) -> (String, String) {
+    let history_identity = snapshot.history_identity.as_ref();
+    let identity_group =
+        history_identity.and_then(|identity| normalized_history_identity_group(&identity.group));
+    let device_name = history_identity
+        .and_then(|identity| identity.display_name.as_deref())
+        .filter(|name| !normalize_history_device_name(name).is_empty())
+        .unwrap_or(&snapshot.display_name)
+        .to_string();
+    let group = if let Some(group) = identity_group {
+        anonymize_device_key(&format!("device-identity:{group}"))
+    } else {
+        history_device_group_id("", &device_name)
+    };
+    (device_name, format!("{group}:{component_id}"))
 }
 
 fn sample_legacy_key(sample: &BatterySample) -> String {

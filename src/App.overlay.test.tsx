@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // 验证统一浮层架构：所有 Modal / 通知挂到 #mira-overlay-root，
 // 不再受业务组件层叠上下文影响；Modal 打开期间 #root 被 inert 冻结；
-// 通知在 Modal 之上但仍受 hasOpenModal() 约束。
-import { act, fireEvent, render, screen, cleanup } from '@testing-library/react';
+// 通知在 Modal 之上；点击通知会先收起普通临时浮层再导航，确认类操作不会被自动执行。
+import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { OVERLAY_ROOT_ID } from './overlay';
@@ -81,7 +81,7 @@ describe('Overlay 架构集成', () => {
 
   it('通知渲染到 #mira-overlay-root', async () => {
     const { rootDiv } = renderAppInRoot();
-    notifyInfo('更新提示', '发现新版本', 'about-update');
+    notifyInfo('更新提示', '发现新版本', { kind: 'about-update' });
     const alert = await screen.findByRole('status');
     const overlayRoot = document.getElementById(OVERLAY_ROOT_ID);
     expect(overlayRoot).not.toBeNull();
@@ -89,25 +89,21 @@ describe('Overlay 架构集成', () => {
     expect(rootDiv.contains(alert)).toBe(false);
   });
 
-  it('Modal 打开期间通知的跳转行为被禁用', async () => {
+  it('Modal 打开期间点击通知会先收起浮层再导航', async () => {
     await enterDemoMode();
-    // 打开 DeviceDetails Modal
     fireEvent.click(screen.getByRole('button', { name: '全部读数' }));
     await screen.findByRole('dialog', { name: '全部读数' });
-    // 此时发送一个带跳转动作的通知
-    notifyInfo('更新提示', '发现新版本', 'about-update');
+    notifyInfo('更新提示', '发现新版本', { kind: 'about-update' });
     const notification = await screen.findByRole('status');
-    // 通知仍可见
     expect(notification).toBeInTheDocument();
-    // 但跳转被禁用
-    expect(notification.hasAttribute('data-action-disabled')).toBe(true);
-    // 点击通知不应触发跳转（onClick 为 undefined）
-    fireEvent.click(notification);
-    // Modal 仍在，说明没有发生导航跳转
-    expect(screen.getByRole('dialog', { name: '全部读数' })).toBeInTheDocument();
+    fireEvent.click(notification.querySelector('.app-notification-action') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '全部读数' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '关于 Mira' })).toHaveClass('nav-link nav-about active');
+    });
   });
 
-  it('Modal 关闭后通知的跳转行为恢复', async () => {
+  it('Modal 关闭后通知跳转保持可用', async () => {
     await enterDemoMode();
     // 打开再关闭 Modal
     fireEvent.click(screen.getByRole('button', { name: '全部读数' }));
@@ -118,10 +114,9 @@ describe('Overlay 架构集成', () => {
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // 发送通知，此时无 Modal，跳转应可用
-    notifyInfo('更新提示', '发现新版本', 'about-update');
+    notifyInfo('更新提示', '发现新版本', { kind: 'about-update' });
     const notification = await screen.findByRole('status');
-    expect(notification.hasAttribute('data-action-disabled')).toBe(false);
+    expect(notification.querySelector('.app-notification-action')).not.toBeNull();
   });
 
   it('BatteryUsageModal 渲染到 #mira-overlay-root', async () => {

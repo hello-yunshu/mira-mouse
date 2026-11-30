@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 
 import {
   APP_UPDATE_CHECK_INTERVAL_MS,
+  isRelaunchNotificationCurrent,
   appUpdateState,
   checkForAppUpdate,
   installAppUpdate,
@@ -49,7 +50,7 @@ describe('application updater', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('show_update_notification', {
       title: '发现新版本',
       body: 'v0.3.0 已可用，可在「关于」页查看并安装。',
-      action: 'about-update',
+      action: { kind: 'about-update' },
     });
   });
 
@@ -72,6 +73,8 @@ describe('application updater', () => {
     await installAppUpdate();
     expect(mocks.check).toHaveBeenCalledTimes(1);
     expect(appUpdateState()).toMatchObject({ phase: 'installed', downloadedBytes: 100, totalBytes: 100 });
+    expect(isRelaunchNotificationCurrent('0.2.0')).toBe(true);
+    expect(isRelaunchNotificationCurrent('0.1.0')).toBe(false);
     await relaunchAfterUpdate();
     expect(mocks.invoke).toHaveBeenCalledWith('relaunch_app');
   });
@@ -119,7 +122,7 @@ describe('application updater', () => {
     });
     await startAutomaticAppUpdateCheck(true, true);
     expect(mocks.invoke).not.toHaveBeenCalledWith('show_update_notification', expect.objectContaining({ title: '发现新版本' }));
-    expect(mocks.invoke).toHaveBeenCalledWith('show_update_notification', expect.objectContaining({ title: '更新就绪', action: 'relaunch' }));
+    expect(mocks.invoke).toHaveBeenCalledWith('show_update_notification', expect.objectContaining({ title: '更新就绪', action: expect.objectContaining({ kind: 'relaunch' }) }));
     expect(appUpdateState()).toMatchObject({ phase: 'installed' });
   });
 
@@ -143,15 +146,15 @@ describe('application updater', () => {
     await installAppUpdate();
     expect(appUpdateState().phase).toBe('installed');
     // 安装完成时发送一次应用内通知
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(1);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(1);
 
     // 模拟主窗口从托盘恢复
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(2);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(2);
 
     // 再次恢复，第三次提醒
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(3);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(3);
 
     unsubscribe();
   });
@@ -174,7 +177,7 @@ describe('application updater', () => {
 
     await checkForAppUpdate();
     await installAppUpdate();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(1);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(1);
 
     // 用户主动关闭 2 次，达到阈值
     recordUpdateReminderDismissed();
@@ -182,7 +185,7 @@ describe('application updater', () => {
 
     // 主窗口恢复不再触发提醒
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(1);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(1);
 
     unsubscribe();
   });
@@ -205,7 +208,7 @@ describe('application updater', () => {
 
     await checkForAppUpdate();
     await installAppUpdate();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(1);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(1);
 
     // 超时忽视 3 次，达到阈值
     recordUpdateReminderIgnored();
@@ -213,7 +216,7 @@ describe('application updater', () => {
     recordUpdateReminderIgnored();
 
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(1);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(1);
 
     unsubscribe();
   });
@@ -240,14 +243,14 @@ describe('application updater', () => {
     recordUpdateReminderDismissed();
     recordUpdateReminderDismissed();
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(1);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(1);
 
     // 新的安装周期重置计数
     await installAppUpdate();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(2);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(2);
     // 窗口恢复再次触发提醒
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(3);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(3);
 
     unsubscribe();
   });
@@ -260,7 +263,7 @@ describe('application updater', () => {
     const notifications: AppNotification[] = [];
     const unsubscribe = onAppNotification((notification) => notifications.push(notification));
     remindInstalledUpdateOnShown();
-    expect(notifications.filter((n) => n.action === 'relaunch')).toHaveLength(0);
+    expect(notifications.filter((n) => n.action?.kind === 'relaunch')).toHaveLength(0);
     unsubscribe();
   });
 });

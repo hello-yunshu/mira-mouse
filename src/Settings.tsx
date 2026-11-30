@@ -187,7 +187,7 @@ function isMacPlatform(): boolean {
     || (previewPlatform === null && /Macintosh|Mac OS X/.test(navigator.userAgent));
 }
 
-export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpenBatteryUsage = () => {}, onBatteryUsageSettingsChange, onThemeChange, previewMode = false, pluginCapabilities = [], writableMutations = [], focusPluginUpdateToken = 0, focusLocalAiUpdateToken = 0, initialTab = 'general', onTabChange, onSettingsExit }: { onNavigateAbout: () => void; onNavigateLogs?: () => void; onOpenBatteryUsage?: () => void; onBatteryUsageSettingsChange?: (settings: { batteryHistoryEnabled: boolean; aiAnalysisEnabled: boolean; lowBatteryThreshold: number }) => void; onThemeChange: (theme: ThemeMode) => void; previewMode?: boolean; pluginCapabilities?: PluginCapability[]; writableMutations?: string[]; focusPluginUpdateToken?: number; focusLocalAiUpdateToken?: number; initialTab?: SettingsTab; onTabChange?: (tab: SettingsTab) => void; onSettingsExit?: () => void }) {
+export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpenBatteryUsage = () => {}, onBatteryUsageSettingsChange, onThemeChange, previewMode = false, pluginCapabilities = [], writableMutations = [], focusPluginUpdateToken = 0, focusLocalAiUpdateToken = 0, focusSection, initialTab = 'general', onTabChange, onSettingsExit }: { onNavigateAbout: () => void; onNavigateLogs?: () => void; onOpenBatteryUsage?: () => void; onBatteryUsageSettingsChange?: (settings: { batteryHistoryEnabled: boolean; aiAnalysisEnabled: boolean; lowBatteryThreshold: number }) => void; onThemeChange: (theme: ThemeMode) => void; previewMode?: boolean; pluginCapabilities?: PluginCapability[]; writableMutations?: string[]; focusPluginUpdateToken?: number; focusLocalAiUpdateToken?: number; focusSection?: { section: string; tab: SettingsTab; token: number }; initialTab?: SettingsTab; onTabChange?: (tab: SettingsTab) => void; onSettingsExit?: () => void }) {
   const { t } = useTranslation();
   const windowsPlatform = isWindowsPlatform();
   const macPlatform = isMacPlatform();
@@ -233,9 +233,21 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
   // 手动检查的局部 busy：与自动后台检查解耦，避免自动检查时页面出现 Orb。
   const [pluginCheckBusy, setPluginCheckBusy] = useState(false);
   const [localAiCheckBusy, setLocalAiCheckBusy] = useState(false);
-  const [tabState, setTabState] = useState<{ tab: SettingsTab; focusToken: number }>(() => ({
-    tab: focusPluginUpdateToken > 0 || focusLocalAiUpdateToken > 0 ? 'plugins' : initialTab,
-    focusToken: focusPluginUpdateToken,
+  const [tabState, setTabState] = useState<{
+    tab: SettingsTab;
+    // 插件更新与 Local AI 更新各自独立消费，避免一个计数较大时吞掉另一个通知的请求。
+    pluginFocusToken: number;
+    localAiFocusToken: number;
+    sectionFocusToken: number;
+  }>(() => ({
+    tab: focusSection && focusSection.token > 0
+      ? focusSection.tab
+      : focusPluginUpdateToken > 0 || focusLocalAiUpdateToken > 0
+        ? 'plugins'
+        : initialTab,
+    pluginFocusToken: focusPluginUpdateToken,
+    localAiFocusToken: focusLocalAiUpdateToken,
+    sectionFocusToken: focusSection?.token ?? 0,
   }));
   // tab 切换过渡：targetTab 控制高亮，displayedTab 控制实际渲染的内容。
   // 切换时先在旧内容上播放退出动画（is-exiting），动画结束后才切换 displayedTab，
@@ -252,10 +264,17 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
   const exitTimer = useRef<number | undefined>(undefined);
   const pendingPluginFocus = useRef(false);
   const pendingLocalAiFocus = useRef(false);
-  // 任一焦点 token 增长时强制切到 plugins 标签，待渲染后由专属 effect 滚动聚焦。
-  const tab = focusPluginUpdateToken > tabState.focusToken || focusLocalAiUpdateToken > tabState.focusToken
-    ? 'plugins'
-    : tabState.tab;
+  // 更新通知与通用区块通知各自强制目标标签，任一 token 增长时切换；
+  // 各通道使用独立的已消费基线，互不吞并。
+  const pluginFocusRequested = focusPluginUpdateToken > tabState.pluginFocusToken;
+  const localAiFocusRequested = focusLocalAiUpdateToken > tabState.localAiFocusToken;
+  const sectionFocusRequested = focusSection !== undefined
+    && focusSection.token > tabState.sectionFocusToken;
+  const tab = sectionFocusRequested
+    ? focusSection.tab
+    : pluginFocusRequested || localAiFocusRequested
+      ? 'plugins'
+      : tabState.tab;
   const pluginUpdates = pluginUpdate.updates;
   const pluginUpdatesChecking = pluginUpdate.phase === 'checking';
   const batteryAiAnalysisEnabled = localAiFeatureEnabled(settings, LOCAL_AI_FEATURE.batteryUsage);
@@ -308,7 +327,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
         setTimeout(() => setSaved(false), 1500);
       }
     } catch (error) {
-      notifyError(t('notification.saveFailed'), String(error));
+      notifyError(t('notification.saveFailed'), String(error), { kind: 'settings-section', section: 'general' });
       // A newer full-object save already includes this optimistic change. If
       // this attempt fails, carry its runtime side-effect flags forward so the
       // successful replacement save still resynchronizes update schedulers.
@@ -413,6 +432,26 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       priority: ATTENTION_PRIORITY['update-available'],
     });
   }, [displayedTab, focusLocalAiUpdateToken, localAiSectionAnnounce]);
+
+  // 通用区块定位（夜间模式 / 自动启动 / 电量历史 / 配置 / 扫描）：
+  // 每个 token 只消费一次，滚动并聚焦到对应区块；不使用 Beam，避免重复强调。
+  const consumedSectionFocusToken = useRef(0);
+  useEffect(() => {
+    if (!focusSection || focusSection.token <= consumedSectionFocusToken.current) return;
+    if (displayedTab !== focusSection.tab) return;
+    consumedSectionFocusToken.current = focusSection.token;
+    const sectionIds: Record<string, string> = {
+      autostart: 'settings-autostart-section',
+      'night-mode': 'settings-night-light-section',
+      'battery-history': 'settings-battery-history-section',
+      config: 'settings-config-section',
+      scan: 'settings-scan-section',
+    };
+    const sectionId = sectionIds[focusSection.section];
+    const target = sectionId ? document.getElementById(sectionId) : null;
+    target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    target?.focus?.({ preventScroll: true });
+  }, [displayedTab, focusSection]);
 
   // 设置页卸载时通知父组件清除更新聚焦 token，避免下次进入时重复跳转和重复显示"已更新至"标签。
   useEffect(() => () => onSettingsExit?.(), [onSettingsExit]);
@@ -692,7 +731,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       .catch((error) => {
         // 保持开关状态不变（未启用就是 false），并提示用户失败原因
         setAutostartEnabled(!enabled);
-        notifyError(t('notification.autostartFailed'), String(error));
+        notifyError(t('notification.autostartFailed'), String(error), { kind: 'settings-section', section: 'autostart' });
       });
   }
 
@@ -719,7 +758,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       await invoke('device_config_export', { path });
       notifyInfo(t('notification.exportSuccess'), t('notification.exportSuccessBody', { path }));
     } catch (error) {
-      notifyError(t('notification.exportFailed'), String(error));
+      notifyError(t('notification.exportFailed'), String(error), { kind: 'settings-section', section: 'config' });
     } finally {
       setConfigExportBusy(false);
     }
@@ -738,7 +777,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       await invoke('device_config_import', { path: selected });
       notifyInfo(t('notification.importSuccess'), t('notification.importSuccessBody'));
     } catch (error) {
-      notifyError(t('notification.importFailed'), String(error));
+      notifyError(t('notification.importFailed'), String(error), { kind: 'settings-section', section: 'config' });
     } finally {
       setConfigImportBusy(false);
     }
@@ -749,7 +788,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
     try {
       setDiscovered(await invoke<DiscoveredDevice[]>('discover_devices'));
     } catch (err) {
-      notifyError(t('notification.scanFailed'), String(err));
+      notifyError(t('notification.scanFailed'), String(err), { kind: 'settings-section', section: 'scan' });
     } finally {
       setDeviceScanBusy(false);
     }
@@ -767,7 +806,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       notifyInfo(t('batteryUsage.clearDone'), '');
       setConfirmingClearBattery(false);
     } catch (err) {
-      notifyError(t('batteryUsage.clearHistory'), String(err));
+      notifyError(t('batteryUsage.clearHistory'), String(err), { kind: 'settings-section', section: 'battery-history' });
       setConfirmingClearBattery(false);
     }
   }
@@ -786,7 +825,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       await invoke('battery_history_export', { format, path });
       notifyInfo(t('batteryUsage.exportDone'), '');
     } catch (err) {
-      notifyError(t('batteryUsage.exportFailed'), String(err));
+      notifyError(t('batteryUsage.exportFailed'), String(err), { kind: 'settings-section', section: 'battery-history' });
     } finally {
       setBatteryExportBusy(null);
     }
@@ -798,7 +837,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
     try {
       await checkForPluginUpdates();
     } catch (error) {
-      notifyError(t('notification.checkPluginUpdateFailed'), friendlyUpdateError(error));
+      notifyError(t('notification.checkPluginUpdateFailed'), friendlyUpdateError(error), { kind: 'plugin-update' });
     } finally {
       setPluginCheckBusy(false);
     }
@@ -811,7 +850,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
         ? { ...plugin, version: result.version, source: 'installed', signatureVerified: true }
         : plugin));
     } catch (error) {
-      notifyError(t('notification.installPluginUpdateFailed'), friendlyUpdateError(error));
+      notifyError(t('notification.installPluginUpdateFailed'), friendlyUpdateError(error), { kind: 'plugin-update', pluginId });
     }
   }
 
@@ -821,7 +860,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
     try {
       await checkForLocalAiUpdates();
     } catch (error) {
-      notifyError(t('notification.checkLocalAiUpdateFailed'), friendlyUpdateError(error));
+      notifyError(t('notification.checkLocalAiUpdateFailed'), friendlyUpdateError(error), { kind: 'local-ai-update' });
     } finally {
       setLocalAiCheckBusy(false);
     }
@@ -832,7 +871,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
     try {
       await installLocalAiUpdate();
     } catch (error) {
-      notifyError(t('notification.installLocalAiUpdateFailed'), friendlyUpdateError(error));
+      notifyError(t('notification.installLocalAiUpdateFailed'), friendlyUpdateError(error), { kind: 'local-ai-update' });
     }
   }
 
@@ -843,7 +882,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       const nextStatus = await rollbackLocalAiUpdate();
       if (nextStatus) setLocalAiStatus(nextStatus);
     } catch (error) {
-      notifyError(t('notification.rollbackLocalAiFailed'), friendlyUpdateError(error));
+      notifyError(t('notification.rollbackLocalAiFailed'), friendlyUpdateError(error), { kind: 'local-ai-update' });
     } finally {
       setLocalAiRollbackBusy(false);
     }
@@ -908,7 +947,12 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
           <button
             key={tabItem.id}
             className={`sub-nav-link ${tab === tabItem.id ? 'active' : ''}`}
-            onClick={() => setTabState({ tab: tabItem.id, focusToken: Math.max(focusPluginUpdateToken, focusLocalAiUpdateToken) })}
+            onClick={() => setTabState({
+              tab: tabItem.id,
+              pluginFocusToken: focusPluginUpdateToken,
+              localAiFocusToken: focusLocalAiUpdateToken,
+              sectionFocusToken: focusSection?.token ?? tabState.sectionFocusToken,
+            })}
             aria-pressed={tab === tabItem.id}
           >
             {tabItem.label}
@@ -953,7 +997,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
             </SettingRow>
           </section>
 
-          <section className="card settings-section">
+          <section className="card settings-section" id="settings-autostart-section" tabIndex={-1}>
             <div className="card-title"><h2>{t('settings.section.startup')}</h2></div>
             <SettingRow title={t('settings.autostart.label')} hint={t('settings.autostart.hint')}>
               <Toggle checked={autostartEnabled} onChange={toggleAutostart} label={t('settings.autostart.label')} />
@@ -1025,7 +1069,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
             </SettingRow>
           </section>
 
-          <section className="card settings-section" id="settings-battery-history-section">
+          <section className="card settings-section" id="settings-battery-history-section" tabIndex={-1}>
             <div className="card-title">
               <div className="settings-title-group">
                 <h2>{t('settings.section.batteryHistory')}</h2>
@@ -1113,7 +1157,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
             </div>
           </section>
 
-          <section className="card settings-section">
+          <section className="card settings-section" id="settings-night-light-section" tabIndex={-1}>
             <div className="card-title">
               <h2>{t('settings.section.nightLight')}</h2>
               <Tooltip label={t('settings.nightMode.tooltip')}><button className="icon-button" aria-label={t('settings.section.nightLight')}>?</button></Tooltip>
@@ -1186,7 +1230,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
             )}
           </section>
 
-          <section className="card settings-section settings-action-card">
+          <section className="card settings-section settings-action-card" id="settings-config-section" tabIndex={-1}>
             <div className="card-title"><h2>{t('settings.section.config')}</h2></div>
             <div className="settings-action-body">
               <p className="setting-hint">{t('settings.config.hint')}</p>
@@ -1416,7 +1460,7 @@ export function SettingsPage({ onNavigateAbout, onNavigateLogs = () => {}, onOpe
       )}
 
       {displayedTab === 'privacy' && (
-        <section className="card settings-section">
+        <section className="card settings-section" id="settings-scan-section" tabIndex={-1}>
           <div className="card-title"><h2>{t('settings.section.privacy')}</h2></div>
           <SettingRow title={t('settings.privacy.telemetryLabel')} hint={t('settings.privacy.telemetryHint')}>
             <Toggle checked={true} onChange={() => {}} label={t('settings.privacy.telemetryLabel')} disabled showOnWhenDisabled />

@@ -1043,6 +1043,20 @@ body:has(.platform-fallback:not(.web-preview)) {
   background: transparent;
 }
 .app-notification button:hover { color: inherit; background: var(--control-hover-bg); }
+.app-notification .app-notification-action {
+  width: auto;
+  height: auto;
+  flex: 1 1 auto;
+  padding: 0;
+  display: block;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border-radius: 6px;
+}
+.app-notification .app-notification-action:hover { background: transparent; }
+.app-notification .app-notification-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .app-notification svg { width: 13px; height: 13px; }
 
 .device-aura {

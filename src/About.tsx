@@ -65,7 +65,7 @@ export function AboutPage({ onBack, previewMode = false, focusUpdateToken = 0 }:
       .then(setInfo)
       .catch((err) => {
         const message = String(err);
-        notifyError(t('notification.loadAboutFailed'), message);
+        notifyError(t('notification.loadAboutFailed'), message, { kind: 'about-update' });
         setError(message);
       });
   }, [previewMode, t]);
@@ -134,7 +134,7 @@ export function AboutPage({ onBack, previewMode = false, focusUpdateToken = 0 }:
     try {
       await checkForAppUpdate();
     } catch (err) {
-      notifyError(t('notification.checkUpdateFailed'), friendlyUpdateError(err));
+      notifyError(t('notification.checkUpdateFailed'), friendlyUpdateError(err), { kind: 'about-update' });
     } finally {
       setManualCheckBusy(false);
     }
@@ -144,7 +144,7 @@ export function AboutPage({ onBack, previewMode = false, focusUpdateToken = 0 }:
     try {
       await installAppUpdate();
     } catch (err) {
-      notifyError(t('notification.installUpdateFailed'), friendlyUpdateError(err));
+      notifyError(t('notification.installUpdateFailed'), friendlyUpdateError(err), { kind: 'about-update' });
     }
   }
 

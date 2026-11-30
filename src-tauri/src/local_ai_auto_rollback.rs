@@ -160,34 +160,15 @@ fn process_failure_event(
     }
 }
 
-/// 跨平台系统通知,无点击跳转动作,仅告知用户。
-///
-/// macOS:`tauri-plugin-notification`(项目规则要求系统级通知而非界面内消息)。
-/// Windows/Linux:`notify-rust`。
+/// 跨平台系统通知：点击进入设置 → 插件 → Local AI 状态区域，但不自动重新启用。
 fn show_local_ai_notification(app: &AppHandle, title: &str, body: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        use tauri_plugin_notification::NotificationExt;
-        let _ = app.notification().builder().title(title).body(body).show();
-    }
-    #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
-    {
-        let identifier = app.config().identifier.clone();
-        let title = title.to_string();
-        let body = body.to_string();
-        thread::spawn(move || {
-            let mut notification = notify_rust::Notification::new();
-            notification
-                .summary(&title)
-                .body(&body)
-                .timeout(notify_rust::Timeout::Never);
-            #[cfg(target_os = "windows")]
-            notification.app_id(&identifier);
-            #[cfg(all(unix, not(target_os = "macos")))]
-            notification.appname(&identifier);
-            let _ = notification.show();
-        });
-    }
+    crate::notifications::show_and_log(
+        app,
+        title,
+        body,
+        Some(crate::notifications::NotificationAction::LocalAiUpdate { component: None }),
+        "local-ai::rollback-notification",
+    );
 }
 
 #[cfg(test)]

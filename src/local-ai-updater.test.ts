@@ -41,12 +41,12 @@ describe('local AI update notifications', () => {
     expect(notifyInfoMock).toHaveBeenCalledWith(
       'Local AI updates available',
       'Updates are available for Local AI engine v1.2.0 and Local AI model v1.3.0. Update them in Settings → Plugins.',
-      'settings-local-ai-update',
+      { kind: 'local-ai-update' },
     );
     expect(invokeMock).toHaveBeenCalledWith('show_update_notification', {
       title: 'Local AI updates available',
       body: 'Updates are available for Local AI engine v1.2.0 and Local AI model v1.3.0. Update them in Settings → Plugins.',
-      action: 'settings-local-ai-update',
+      action: { kind: 'local-ai-update' },
     });
   });
 });
