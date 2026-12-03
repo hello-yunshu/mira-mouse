@@ -4,6 +4,7 @@ import type { CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Warning, X, Trash, Download, Clock, ChartBar, CaretUpDown, Plug, Gauge, ArrowsLeftRight, Lightbulb, TrendDown, BatteryCharging, BatteryLow } from '@phosphor-icons/react';
 import type {
   AppSettings,
@@ -78,7 +79,7 @@ function useStable<T>(value: T, equal: (a: T, b: T) => boolean): T {
   return stable;
 }
 
-function formatRelativeTime(iso: string, t: (key: string, options?: Record<string, unknown>) => string): string {
+function formatRelativeTime(iso: string, t: TFunction): string {
   const now = Date.now();
   const then = new Date(iso).getTime();
   const diff = now - then;
@@ -91,7 +92,7 @@ function formatRelativeTime(iso: string, t: (key: string, options?: Record<strin
   return t('batteryUsage.relativeDays', { count: days });
 }
 
-function formatInsightMessage(insight: BatteryInsight, t: (key: string, options?: Record<string, unknown>) => string): string {
+function formatInsightMessage(insight: BatteryInsight, t: TFunction): string {
   const message = insight.message;
   if (!message) return '';
   if (message === 'notEnoughData' || message === 'veryLowDrain') {

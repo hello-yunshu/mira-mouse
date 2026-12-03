@@ -25,6 +25,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { MOCK_DEVICE, MOCK_DEVICE_ENTRIES } from './mock';
 import { applyTheme, pastelDisplayColor } from './theme';
 import i18n, { applyLanguage, loadPluginLocales, resolveLabelKey } from './i18n';
@@ -185,7 +186,7 @@ function WindowsWindowControls() {
   );
 }
 
-function connectionDisplay(connection: string | undefined, t: (key: string) => string): string {
+function connectionDisplay(connection: string | undefined, t: TFunction): string {
   switch (connection) {
     case 'usb': return t('connection.usb');
     case 'wireless': return t('connection.wireless');
@@ -205,7 +206,7 @@ function formatSleepTime(value: unknown): string {
 }
 
 /// 按 PluginFieldFormat 格式化字段值。
-function formatFieldValue(value: unknown, format: PluginFieldFormat | undefined, t: (key: string, options?: Record<string, unknown>) => string): string {
+function formatFieldValue(value: unknown, format: PluginFieldFormat | undefined, t: TFunction): string {
   if (value === null || value === undefined || value === '') return t('common.notReported');
   switch (format) {
     case 'sleep': return formatSleepTime(value);
