@@ -25,6 +25,7 @@ pub struct TrayIconCacheKey {
     pub theme: TrayTheme,
     pub icon_color_mode: TrayIconColorMode,
     pub alert_highlight: bool,
+    pub alert_pulse: u8,
     pub low_battery_threshold: u8,
     pub render_mode: TrayRenderMode,
 }
@@ -46,6 +47,7 @@ impl TrayIconCacheKey {
             },
             icon_color_mode: style.icon_color_mode,
             alert_highlight: style.alert_highlight,
+            alert_pulse: style.alert_pulse,
             low_battery_threshold: state.low_battery_threshold,
             render_mode: state.render_mode,
         }
@@ -89,6 +91,10 @@ impl DynamicImageTrayRenderer {
     /// 命中缓存则复用，否则调用 `render_mouse_icon_rgba` 重新绘制并缓存。
     fn render_mouse_rgba(&mut self, state: &TrayStatusState, style: &TrayVisualStyle) -> Vec<u8> {
         let key = TrayIconCacheKey::from_state_and_style(state, style);
+        if style.alert_highlight {
+            self.last_key = Some(key);
+            return render_mouse_icon_rgba(state, style);
+        }
         if let Some(cached) = self.cache.get(&key) {
             self.last_key = Some(key);
             return cached.clone();

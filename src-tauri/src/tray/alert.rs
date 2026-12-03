@@ -1,13 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use super::{
     state::TrayStatusState,
     style::{BatterySeverity, TrayVisualStyle},
 };
 
-pub const HIGHLIGHT_DURATION: Duration = Duration::from_millis(420);
+const PULSE_INTERVAL_MS: u128 = 1_200;
+const PULSE_DURATION_MS: u128 = 800;
+const RECONNECT_COOLDOWN: Duration = Duration::from_secs(300);
+
+pub const FRAME_INTERVAL: Duration = Duration::from_millis(50);
+
+fn pulse(elapsed: Duration, severity: BatterySeverity) -> Option<u8> {
+    let count = if severity == BatterySeverity::Critical {
+        5
+    } else {
+        3
+    };
+    let ms = elapsed.as_millis();
+    if ms >= (count - 1) * PULSE_INTERVAL_MS + PULSE_DURATION_MS {
+        return None;
+    }
+    let phase = (ms % PULSE_INTERVAL_MS).min(PULSE_DURATION_MS);
+    Some(
+        (255.0
+            * (std::f64::consts::PI * phase as f64 / PULSE_DURATION_MS as f64)
+                .sin()
+                .powi(2))
+        .round() as u8,
+    )
+}
 
 #[derive(Clone)]
 pub struct TrayIconFrame {
@@ -22,12 +49,13 @@ pub struct BatteryAlert {
     device: String,
     threshold: u8,
     latched: Option<BatterySeverity>,
+    recent: HashMap<String, (Instant, BatterySeverity)>,
     highlight: Option<(Instant, BatterySeverity, TrayIconFrame)>,
 }
 
 impl BatteryAlert {
     /// Keep the highest active level until the reading clears its boundary by 2 points.
-    /// A first reading, device switch, or settings change establishes a baseline.
+    /// A low first reading can trigger an alert. Settings changes only reset the baseline.
     pub fn observe(
         &mut self,
         device: &str,
@@ -35,8 +63,13 @@ impl BatteryAlert {
         allow_animation: bool,
     ) -> Option<Instant> {
         frame.style.alert_highlight = false;
+        frame.style.alert_pulse = 0;
         let state = &frame.state;
         let threshold = state.low_battery_threshold;
+        let threshold_changed = state.connected
+            && self.device == device
+            && self.latched.is_some()
+            && self.threshold != threshold;
         if !state.connected || self.device != device || self.threshold != threshold {
             self.device = device.to_owned();
             self.threshold = threshold;
@@ -44,7 +77,7 @@ impl BatteryAlert {
             self.highlight = None;
         }
 
-        let Some(percentage) = state.mouse_battery else {
+        let Some(percentage) = state.mouse_battery.filter(|_| state.connected) else {
             self.highlight = None;
             return None;
         };
@@ -64,9 +97,22 @@ impl BatteryAlert {
             return None;
         }
 
-        let start = previous
-            .filter(|previous| severity > *previous)
-            .map(|_| Instant::now());
+        let now = Instant::now();
+        self.recent
+            .retain(|_, (time, _)| now.duration_since(*time) < RECONNECT_COOLDOWN);
+        let entered = severity != BatterySeverity::Normal
+            && !threshold_changed
+            && previous.is_none_or(|previous| severity > previous);
+        // A critical warning can supersede a recent yellow warning.
+        let start = (entered
+            && self
+                .recent
+                .get(device)
+                .is_none_or(|(_, last)| severity > *last))
+        .then_some(now);
+        if let Some(started) = start {
+            self.recent.insert(device.to_owned(), (started, severity));
+        }
         let active = start.or_else(|| {
             self.highlight
                 .as_ref()
@@ -74,8 +120,29 @@ impl BatteryAlert {
                 .map(|(started, _, _)| *started)
         });
         self.highlight = active.map(|started| (started, severity, frame.clone()));
-        frame.style.alert_highlight = active.is_some();
+        if let Some(value) = active.and_then(|time| pulse(now.duration_since(time), severity)) {
+            frame.style.alert_highlight = true;
+            frame.style.alert_pulse = value;
+        }
         start
+    }
+
+    /// Render the latest snapshot for this sequence, or stop a stale timer.
+    pub fn tick(&mut self, started: Instant, allow_animation: bool) -> Option<TrayIconFrame> {
+        let (current, severity, frame) = self.highlight.as_ref()?;
+        if *current != started {
+            return None;
+        }
+        let Some(value) = allow_animation
+            .then(|| pulse(started.elapsed(), *severity))
+            .flatten()
+        else {
+            return self.finish(started);
+        };
+        let mut frame = frame.clone();
+        frame.style.alert_highlight = true;
+        frame.style.alert_pulse = value;
+        Some(frame)
     }
 
     /// A completed timer may only restore the current highlight, never a newer one.
@@ -171,6 +238,58 @@ mod tests {
     }
 
     #[test]
+    fn first_low_reading_alerts_once_per_cooldown_even_after_disconnect() {
+        let mut alert = BatteryAlert::default();
+        let started = alert.observe("mouse", &mut frame(20, 20), true).unwrap();
+        assert!(alert.finish(started).is_some());
+        let mut disconnected = frame(20, 20);
+        disconnected.state.connected = false;
+        assert!(alert.observe("", &mut disconnected, true).is_none());
+        assert!(alert.observe("mouse", &mut frame(20, 20), true).is_none());
+        assert!(alert.observe("mouse", &mut frame(10, 20), true).is_some());
+        alert.recent.get_mut("mouse").unwrap().0 = Instant::now() - RECONNECT_COOLDOWN;
+        assert!(alert.observe("", &mut disconnected, true).is_none());
+        assert!(alert.observe("mouse", &mut frame(10, 20), true).is_some());
+    }
+
+    #[test]
+    fn reduced_motion_stops_an_inflight_alert_and_restores_steady_colors() {
+        let mut alert = BatteryAlert::default();
+        let started = alert.observe("mouse", &mut frame(10, 20), true).unwrap();
+        assert!(alert.tick(started, true).unwrap().style.alert_highlight);
+        let restored = alert.tick(started, false).unwrap();
+        assert!(!restored.style.alert_highlight);
+        assert_eq!(restored.style.alert_pulse, 0);
+        assert!(alert.tick(started, true).is_none());
+    }
+
+    #[test]
+    fn pulses_hold_the_fill_through_pauses_and_end_after_the_last_breath() {
+        for (severity, count) in [
+            (BatterySeverity::Warning, 3),
+            (BatterySeverity::Critical, 5),
+        ] {
+            for i in 0..count {
+                let start = Duration::from_millis(i * 1_200);
+                assert_eq!(
+                    pulse(start + Duration::from_millis(400), severity),
+                    Some(255)
+                );
+                if i + 1 < count {
+                    assert_eq!(
+                        pulse(start + Duration::from_millis(1_000), severity),
+                        Some(0)
+                    );
+                }
+            }
+            assert_eq!(
+                pulse(Duration::from_millis((count - 1) * 1_200 + 800), severity),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn charging_settings_changes_and_reduced_motion_leave_a_steady_icon() {
         let mut alert = BatteryAlert::default();
         assert!(alert.observe("mouse", &mut frame(24, 20), true).is_none());
@@ -178,7 +297,6 @@ mod tests {
         let mut critical = frame(8, 30);
         assert!(alert.observe("mouse", &mut critical, false).is_none());
         assert!(!critical.style.alert_highlight);
-        assert!(alert.observe("other", &mut frame(8, 30), true).is_none());
         assert!(alert.observe("other", &mut frame(33, 30), true).is_none());
         let started = alert.observe("other", &mut frame(29, 30), true).unwrap();
         let mut charging = frame(29, 30);

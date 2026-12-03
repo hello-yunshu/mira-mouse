@@ -161,10 +161,15 @@ fn theme_from_appearance(appearance: &NSAppearance) -> Option<TrayTheme> {
 
 // ─── 自定义 NSView：只负责 drawRect 自绘，点击事件继续交给 NSStatusBarButton ───────
 
+unsafe extern "C" {
+    fn mira_tray_edr_draw(host: *const std::ffi::c_void, rgba: *const u8) -> bool;
+}
+
 struct MiraStatusViewIvars {
     light_background_image: RefCell<Option<Retained<NSImage>>>,
     dark_background_image: RefCell<Option<Retained<NSImage>>>,
     follows_background: Cell<bool>,
+    edr_frames: RefCell<Option<(Vec<u8>, Vec<u8>)>>,
 }
 
 define_class!(
@@ -179,6 +184,7 @@ define_class!(
                 light_background_image: RefCell::new(None),
                 dark_background_image: RefCell::new(None),
                 follows_background: Cell::new(false),
+                edr_frames: RefCell::new(None),
             });
             unsafe { msg_send![super(this), initWithFrame: frame] }
         }
@@ -188,6 +194,14 @@ define_class!(
             let use_dark_background = self.ivars().follows_background.get()
                 && theme_from_appearance(&self.as_super().effectiveAppearance())
                     == Some(TrayTheme::Dark);
+            let frames = self.ivars().edr_frames.borrow();
+            let pixels = frames.as_ref().map_or(std::ptr::null(), |(light, dark)| {
+                if use_dark_background { dark.as_ptr() } else { light.as_ptr() }
+            });
+            // The bridge runs on the AppKit thread and copies the 64×64 frame before returning.
+            if unsafe { mira_tray_edr_draw(std::ptr::from_ref(self.as_super()).cast(), pixels) } {
+                return;
+            }
             let image = if use_dark_background {
                 self.ivars()
                     .dark_background_image
@@ -576,6 +590,19 @@ impl MacNativeTrayController {
         let cache_key = TrayIconCacheKey::from_state_and_style(state, style);
         if self.last_cache_key.as_ref() != Some(&cache_key) {
             if let Some(view) = &self.status_view {
+                *view.ivars().edr_frames.borrow_mut() = (state.connected && style.alert_highlight)
+                    .then(|| {
+                        (
+                            render_mouse_icon_rgba_macos(
+                                state,
+                                &style.with_auto_theme(TrayTheme::Light),
+                            ),
+                            render_mouse_icon_rgba_macos(
+                                state,
+                                &style.with_auto_theme(TrayTheme::Dark),
+                            ),
+                        )
+                    });
                 if style.icon_color_mode == TrayIconColorMode::Auto {
                     // 预先渲染两套图像。MiraStatusView 按自身当前
                     // effectiveAppearance 选择，背景变化时不需要等待 Rust

@@ -354,7 +354,11 @@ pub fn draw_mouse_icon(
         outer.3,
         SHAPE_RADIUS,
         OUTLINE_WIDTH,
-        style.outline,
+        style.alert_stroke(
+            style.outline,
+            state.mouse_battery,
+            state.low_battery_threshold,
+        ),
     );
 
     // 内部区域（轮廓 + 间隙之后）
@@ -495,7 +499,11 @@ pub fn draw_mouse_icon(
         wheel_right,
         wheel_bottom,
         WHEEL_WIDTH / 2,
-        style.outline_secondary,
+        style.alert_stroke(
+            style.outline_secondary,
+            state.mouse_battery,
+            state.low_battery_threshold,
+        ),
     );
 
     // 4. 充电闪电（多边形，叠加在中心）

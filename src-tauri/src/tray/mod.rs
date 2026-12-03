@@ -20,3 +20,32 @@ pub mod style;
 // macOS 原生 NSStatusItem 渲染器（step 5）
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+#[cfg(windows)]
+unsafe extern "C" {
+    fn mira_tray_windows_hdr(rgba: *const u8);
+}
+
+#[cfg(windows)]
+pub fn clear_windows_hdr() {
+    // A null buffer releases the overlay on the UI thread.
+    unsafe { mira_tray_windows_hdr(std::ptr::null()) };
+}
+
+#[cfg(windows)]
+pub fn render_windows_hdr(state: &state::TrayStatusState, style: &style::TrayVisualStyle) {
+    let pixels = (state.connected && style.alert_highlight).then(|| {
+        let mut panel_style = *style;
+        panel_style.outline = style::RgbaColor::rgba(255, 255, 255, 118);
+        panel_style.outline_secondary = style::RgbaColor::rgba(255, 255, 255, 210);
+        image::render_mouse_icon_rgba(state, &panel_style)
+    });
+    // The native compositor copies the 64×64 buffer before returning.
+    unsafe {
+        mira_tray_windows_hdr(
+            pixels
+                .as_ref()
+                .map_or(std::ptr::null(), |pixels| pixels.as_ptr()),
+        )
+    };
+}

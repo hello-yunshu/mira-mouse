@@ -71,7 +71,7 @@ impl TrayController for TauriTrayController {
         state: &TrayStatusState,
         style: &TrayVisualStyle,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if state.render_mode == TrayRenderMode::Static {
+        if state.render_mode == TrayRenderMode::Static && !style.alert_highlight {
             if self.renderer.needs_update(state, style) {
                 Self::set_static_icon(tray, state, style)?;
                 self.renderer.mark_current(state, style);

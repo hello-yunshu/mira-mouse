@@ -15072,8 +15072,11 @@ fn update_tray_on_main_thread(
         show_battery_icon: settings.tray_show_battery_icon,
     };
     let device_path = selected_device_path(&state);
-    let device = device_path
-        .as_deref()
+    let device = snapshot
+        .and_then(|snapshot| snapshot.history_identity.as_ref())
+        .map(|identity| identity.group.as_str())
+        .filter(|group| !group.is_empty())
+        .or(device_path.as_deref())
         .or_else(|| snapshot.map(|snapshot| snapshot.display_name.as_str()))
         .unwrap_or_default();
     let started =
@@ -15081,7 +15084,7 @@ fn update_tray_on_main_thread(
             alert.observe(device, &mut frame, tray::alert::animations_enabled())
         });
     if let Some(started) = started {
-        schedule_tray_highlight_end(app, started);
+        schedule_tray_alert_frame(app, started);
     }
     render_main_tray_icon(app, &tray, &frame);
     let tray_state = &frame.state;
@@ -15216,6 +15219,9 @@ fn render_main_tray_icon(
 ) {
     use tray::renderer::TrayController;
 
+    #[cfg(windows)]
+    tray::render_windows_hdr(&frame.state, &frame.style);
+
     let session = app.state::<SessionState>();
     let Ok(mut controller) = session.tray_renderer.lock() else {
         return;
@@ -15232,10 +15238,10 @@ fn render_main_tray_icon(
     }
 }
 
-fn schedule_tray_highlight_end(app: &AppHandle, started: std::time::Instant) {
+fn schedule_tray_alert_frame(app: &AppHandle, started: std::time::Instant) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        std::thread::sleep(tray::alert::HIGHLIGHT_DURATION.saturating_sub(started.elapsed()));
+        std::thread::sleep(tray::alert::FRAME_INTERVAL);
         let app_handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let session = app_handle.state::<SessionState>();
@@ -15243,10 +15249,16 @@ fn schedule_tray_highlight_end(app: &AppHandle, started: std::time::Instant) {
                 .tray_battery_alert
                 .lock()
                 .ok()
-                .and_then(|mut alert| alert.finish(started));
+                .and_then(|mut alert| alert.tick(started, tray::alert::animations_enabled()));
             let Some(frame) = frame else { return };
+            if frame.style.alert_highlight {
+                schedule_tray_alert_frame(&app_handle, started);
+            }
             if let Some(icon) = app_handle.tray_by_id(TRAY_ID) {
                 render_main_tray_icon(&app_handle, &icon, &frame);
+            } else {
+                #[cfg(windows)]
+                tray::clear_windows_hdr();
             }
             #[cfg(target_os = "windows")]
             if frame.show_battery_icon && frame.state.connected {

@@ -97,6 +97,7 @@ pub struct TrayVisualStyle {
     pub theme: TrayTheme,
     pub icon_color_mode: TrayIconColorMode,
     pub alert_highlight: bool,
+    pub alert_pulse: u8,
 
     /// 鼠标外轮廓颜色。
     pub outline: RgbaColor,
@@ -182,6 +183,7 @@ impl TrayVisualStyle {
             theme: effective_theme,
             icon_color_mode,
             alert_highlight: false,
+            alert_pulse: 0,
             outline,
             outline_secondary: secondary,
             normal_fill,
@@ -201,10 +203,35 @@ impl TrayVisualStyle {
             let mut style = Self::from_color_mode(TrayIconColorMode::Auto, theme);
             style.system_theme = self.system_theme;
             style.alert_highlight = self.alert_highlight;
+            style.alert_pulse = self.alert_pulse;
             style
         } else {
             self
         }
+    }
+
+    pub(super) fn alert_stroke(
+        &self,
+        base: RgbaColor,
+        percentage: Option<u8>,
+        threshold: u8,
+    ) -> RgbaColor {
+        if !self.alert_highlight || self.alert_pulse == 0 {
+            return base;
+        }
+        let Some(color) = self.alert_fill(percentage, false, threshold) else {
+            return base;
+        };
+        let blend = |a: u8, b: u8| {
+            let weight = u32::from(self.alert_pulse);
+            ((u32::from(a) * (255 - weight) + u32::from(b) * weight) / 255) as u8
+        };
+        RgbaColor::rgba(
+            blend(base.r, color.r),
+            blend(base.g, color.g),
+            blend(base.b, color.b),
+            blend(base.a, color.a),
+        )
     }
 
     /// 根据电量百分比选择填充色。
