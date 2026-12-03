@@ -59,7 +59,6 @@ impl TauriTrayController {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let image = render_static_tray_icon(state, style)?;
         tray.set_icon(Some(image))?;
-        tray.set_icon_as_template(false)?;
         Ok(())
     }
 }
@@ -89,7 +88,6 @@ impl TrayController for TauriTrayController {
             let icon_bytes = static_tray_app_icon_bytes_for_theme(style.system_theme.is_dark());
             let image = tauri::image::Image::from_bytes(icon_bytes)?;
             tray.set_icon(Some(image))?;
-            tray.set_icon_as_template(false)?;
             return Ok(());
         }
 
@@ -97,7 +95,6 @@ impl TrayController for TauriTrayController {
         match self.renderer.render_image(state, style) {
             Some(image) => {
                 tray.set_icon(Some(image))?;
-                tray.set_icon_as_template(false)?;
             }
             None => {
                 // 动态生成失败：fallback 到静态 PNG
