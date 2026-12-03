@@ -15233,7 +15233,6 @@ fn render_main_tray_icon(
         );
         if let Ok(image) = tray::static_icon::render_static_tray_icon(&frame.state, &frame.style) {
             let _ = icon.set_icon(Some(image));
-            let _ = icon.set_icon_as_template(false);
         }
     }
 }
@@ -15328,7 +15327,6 @@ fn render_battery_tray_icon(
         if renderer.needs_update(&frame.state, &frame.style) {
             if let Some(image) = renderer.render_image(&frame.state, &frame.style) {
                 icon.set_icon(Some(image))?;
-                icon.set_icon_as_template(false)?;
             }
         }
     }
@@ -15372,7 +15370,6 @@ fn build_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(initial_icon.clone())
-        .icon_as_template(false)
         .show_menu_on_left_click(false)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -15406,7 +15403,6 @@ fn build_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     {
         let battery_tray = TrayIconBuilder::with_id(BATTERY_TRAY_ID)
             .icon(initial_icon)
-            .icon_as_template(false)
             .show_menu_on_left_click(false)
             .menu(&menu)
             .on_menu_event(|app, event| match event.id().as_ref() {

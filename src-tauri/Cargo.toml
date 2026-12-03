@@ -30,7 +30,7 @@ cc = "1"
 auto-launch = "0.6"
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = ["image-png", "macos-private-api", "tray-icon"] }
+tauri = { version = "2.13", features = ["image-png", "macos-private-api", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
@@ -73,6 +73,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEventSource", "CGEventTypes"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
 udev = "0.9"
 x11-dl = "2.21"
