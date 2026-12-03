@@ -297,8 +297,8 @@ jobs:
             target/**/bundle/**/*.app.tar.gz.sig
             target/**/bundle/**/*-setup.exe
             target/**/bundle/**/*-setup.exe.sig
-            target/**/bundle/**/*.AppImage
-            target/**/bundle/**/*.AppImage.sig
+            target/**/bundle/**/Mira_*_amd64.AppImage
+            target/**/bundle/**/Mira_*_amd64.AppImage.sig
           if-no-files-found: error
       - name: Job summary
         shell: bash
@@ -407,7 +407,7 @@ jobs:
           find release-assets -type f \( \
             -name '*_aarch64.dmg' -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' -o \
             -name '*-setup.exe' -o -name '*-setup.exe.sig' -o \
-            -name '*.AppImage' -o -name '*.AppImage.sig' \
+            -name "Mira_${VERSION}_amd64.AppImage" -o -name "Mira_${VERSION}_amd64.AppImage.sig" \
           \) -exec cp {} publish-assets/ \;
           find release-assets/local-ai-packs -type f \( -name 'model.rillpack' -o -name 'handler.rillhandler' \) -exec cp {} publish-assets/ \;
           (
@@ -433,9 +433,9 @@ jobs:
           )
           echo "=== publish-assets contents ==="
           ls -la publish-assets/
-          MAC_FILE=$(find publish-assets -name 'Mira_macOS*.app.tar.gz' -print -quit)
-          WIN_FILE=$(find publish-assets -name 'Mira_Windows*-setup.exe' -print -quit)
-          LINUX_FILE=$(find publish-assets -name 'Mira_Linux*.AppImage' -print -quit)
+          MAC_FILE="publish-assets/Mira_macOS_${VERSION}.app.tar.gz"
+          WIN_FILE="publish-assets/Mira_Windows_${VERSION}_x64-setup.exe"
+          LINUX_FILE="publish-assets/Mira_Linux_${VERSION}_amd64.AppImage"
           for f in "$MAC_FILE" "$WIN_FILE" "$LINUX_FILE"; do
             if [ -z "$f" ] || [ ! -f "$f" ] || [ ! -f "$f.sig" ]; then
               echo "Missing updater artifact or signature: ${f:-<empty>}" >&2
