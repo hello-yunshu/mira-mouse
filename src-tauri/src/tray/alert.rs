@@ -10,30 +10,37 @@ use super::{
     style::{BatterySeverity, TrayVisualStyle},
 };
 
-const PULSE_INTERVAL_MS: u128 = 1_200;
-const PULSE_DURATION_MS: u128 = 800;
+const PULSE_INTERVAL_MS: u128 = 1_300;
+const PULSE_RAMP_MS: u128 = 400;
+const PULSE_HOLD_MS: u128 = 300;
+const PULSE_DURATION_MS: u128 = 2 * PULSE_RAMP_MS + PULSE_HOLD_MS;
 const RECONNECT_COOLDOWN: Duration = Duration::from_secs(300);
 
+#[cfg(target_os = "macos")]
+pub const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+#[cfg(not(target_os = "macos"))]
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(50);
 
-fn pulse(elapsed: Duration, severity: BatterySeverity) -> Option<u8> {
+fn sequence_ms(severity: BatterySeverity) -> u128 {
     let count = if severity == BatterySeverity::Critical {
         5
     } else {
         3
     };
+    (count - 1) * PULSE_INTERVAL_MS + PULSE_DURATION_MS
+}
+
+fn pulse(elapsed: Duration, severity: BatterySeverity) -> Option<u8> {
     let ms = elapsed.as_millis();
-    if ms >= (count - 1) * PULSE_INTERVAL_MS + PULSE_DURATION_MS {
+    if ms >= sequence_ms(severity) {
         return None;
     }
     let phase = (ms % PULSE_INTERVAL_MS).min(PULSE_DURATION_MS);
-    Some(
-        (255.0
-            * (std::f64::consts::PI * phase as f64 / PULSE_DURATION_MS as f64)
-                .sin()
-                .powi(2))
-        .round() as u8,
-    )
+    let ramp = phase.min(PULSE_DURATION_MS - phase).min(PULSE_RAMP_MS);
+    let weight = (std::f64::consts::FRAC_PI_2 * ramp as f64 / PULSE_RAMP_MS as f64)
+        .sin()
+        .powi(2);
+    Some((255.0 * weight).round() as u8)
 }
 
 #[derive(Clone)]
@@ -120,9 +127,11 @@ impl BatteryAlert {
                 .map(|(started, _, _)| *started)
         });
         self.highlight = active.map(|started| (started, severity, frame.clone()));
-        if let Some(value) = active.and_then(|time| pulse(now.duration_since(time), severity)) {
-            frame.style.alert_highlight = true;
-            frame.style.alert_pulse = value;
+        if let Some(elapsed) = active.map(|time| now.duration_since(time)) {
+            if let Some(value) = pulse(elapsed, severity) {
+                frame.style.alert_highlight = true;
+                frame.style.alert_pulse = value;
+            }
         }
         start
     }
@@ -133,10 +142,8 @@ impl BatteryAlert {
         if *current != started {
             return None;
         }
-        let Some(value) = allow_animation
-            .then(|| pulse(started.elapsed(), *severity))
-            .flatten()
-        else {
+        let elapsed = started.elapsed();
+        let Some(value) = allow_animation.then(|| pulse(elapsed, *severity)).flatten() else {
             return self.finish(started);
         };
         let mut frame = frame.clone();
@@ -270,20 +277,25 @@ mod tests {
             (BatterySeverity::Critical, 5),
         ] {
             for i in 0..count {
-                let start = Duration::from_millis(i * 1_200);
+                let start = Duration::from_millis(i * 1_300);
                 assert_eq!(
                     pulse(start + Duration::from_millis(400), severity),
                     Some(255)
                 );
+                assert_eq!(
+                    pulse(start + Duration::from_millis(650), severity),
+                    Some(255)
+                );
+                assert!(pulse(start + Duration::from_millis(900), severity).unwrap() < 255);
                 if i + 1 < count {
                     assert_eq!(
-                        pulse(start + Duration::from_millis(1_000), severity),
+                        pulse(start + Duration::from_millis(1_200), severity),
                         Some(0)
                     );
                 }
             }
             assert_eq!(
-                pulse(Duration::from_millis((count - 1) * 1_200 + 800), severity),
+                pulse(Duration::from_millis((count - 1) * 1_300 + 1_100), severity),
                 None
             );
         }

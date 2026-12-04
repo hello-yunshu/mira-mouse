@@ -68,7 +68,7 @@ fn build_tray_edr() {
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=mira_tray_edr");
-    for framework in ["AppKit", "Metal", "QuartzCore", "CoreGraphics"] {
+    for framework in ["AppKit", "Metal", "MetalKit", "QuartzCore", "CoreGraphics"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

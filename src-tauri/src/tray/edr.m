@@ -1,15 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #import <AppKit/AppKit.h>
-#import <Metal/Metal.h>
+#import <MetalKit/MetalKit.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 
-@interface MiraTrayEDRView : NSView
+@interface MiraTrayEDRView : MTKView <MTKViewDelegate>
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, strong) id<MTLRenderPipelineState> pipeline;
+@property(nonatomic, strong) id<MTLTexture> texture;
+@property(nonatomic, strong) id<MTLCommandBuffer> inFlight;
+@property(nonatomic, strong) NSData *pixels;
+@property(nonatomic) BOOL alertActive;
+@property(nonatomic) BOOL presented;
+@property(nonatomic) BOOL redrawAfterCompletion;
 @end
 
 @implementation MiraTrayEDRView
 - (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
+
+- (void)drawInMTKView:(MTKView *)view {
+    if (!self.pixels) return;
+    if (self.inFlight && self.inFlight.status < MTLCommandBufferStatusCompleted) {
+        self.redrawAfterCompletion = YES;
+        return;
+    }
+    MTLRenderPassDescriptor *pass = view.currentRenderPassDescriptor;
+    id<CAMetalDrawable> drawable = view.currentDrawable;
+    id<MTLCommandBuffer> buffer = [self.queue commandBuffer];
+    if (!pass || !drawable || !buffer) return;
+
+    [self.texture replaceRegion:MTLRegionMake2D(0,0,64,64) mipmapLevel:0
+                      withBytes:self.pixels.bytes bytesPerRow:256];
+    id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return;
+    float params[4] = {
+        drawable.texture.width, drawable.texture.height,
+        self.alertActive
+            ? MIN(2.6f, MAX(1.0f, view.window.screen.maximumExtendedDynamicRangeColorComponentValue))
+            : 1.0f
+    };
+    [encoder setRenderPipelineState:self.pipeline];
+    [encoder setFragmentTexture:self.texture atIndex:0];
+    [encoder setFragmentBytes:params length:sizeof(params) atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+
+    __weak MiraTrayEDRView *weakView = self;
+    if (!self.presented) {
+        [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                MiraTrayEDRView *strongView = weakView;
+                if (!strongView.superview || strongView.presented) return;
+                strongView.presented = YES;
+                [strongView.superview setNeedsDisplay:YES];
+            });
+        }];
+    }
+    [buffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MiraTrayEDRView *strongView = weakView;
+            if (!strongView.redrawAfterCompletion) return;
+            strongView.redrawAfterCompletion = NO;
+            [strongView setNeedsDisplay:YES];
+        });
+    }];
+    self.redrawAfterCompletion = NO;
+    self.inFlight = buffer;
+    [buffer presentDrawable:drawable];
+    [buffer commit];
+}
 @end
 
 static NSString *const shader =
@@ -34,96 +94,65 @@ static MiraTrayEDRView *overlay_for(NSView *host) {
     return nil;
 }
 
-static MiraTrayEDRView *make_overlay(NSView *host) {
+static MiraTrayEDRView *make_overlay(NSView *host, NSRect frame) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) return nil;
     id<MTLCommandQueue> queue = [device newCommandQueue];
     id<MTLLibrary> library = [device newLibraryWithSource:shader options:nil error:nil];
     if (!queue || !library) return nil;
+
     MTLRenderPipelineDescriptor *descriptor = [MTLRenderPipelineDescriptor new];
     descriptor.vertexFunction = [library newFunctionWithName:@"mira_vertex"];
     descriptor.fragmentFunction = [library newFunctionWithName:@"mira_fragment"];
     descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
     id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:nil];
-    if (!pipeline) return nil;
+    MTLTextureDescriptor *textureDescriptor = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB
+        width:64 height:64 mipmapped:NO];
+    id<MTLTexture> texture = [device newTextureWithDescriptor:textureDescriptor];
+    if (!pipeline || !texture) return nil;
 
-    CAMetalLayer *layer = [CAMetalLayer layer];
-    layer.device = device;
-    layer.pixelFormat = MTLPixelFormatRGBA16Float;
+    MiraTrayEDRView *view = [[MiraTrayEDRView alloc] initWithFrame:frame device:device];
+    view.paused = YES;
+    view.enableSetNeedsDisplay = YES;
+    view.colorPixelFormat = MTLPixelFormatRGBA16Float;
+    view.clearColor = MTLClearColorMake(0,0,0,0);
+    view.queue = queue;
+    view.pipeline = pipeline;
+    view.texture = texture;
+    CAMetalLayer *layer = (CAMetalLayer *)view.layer;
     layer.opaque = NO;
+    layer.wantsExtendedDynamicRangeContent = YES;
     CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
     layer.colorspace = colorSpace;
     CGColorSpaceRelease(colorSpace);
-    MiraTrayEDRView *view = [[MiraTrayEDRView alloc] initWithFrame:NSZeroRect];
-    view.queue = queue;
-    view.pipeline = pipeline;
-    view.hidden = YES;
-    view.wantsLayer = YES;
-    view.layer = layer;
+    view.delegate = view;
     [host addSubview:view];
     return view;
 }
 
-// Returns YES when Metal presented the icon. The existing AppKit drawing is the fallback.
-bool mira_tray_edr_draw(void *host_ptr, const uint8_t *rgba) {
-    if (@available(macOS 10.15, *)) {
-        NSView *host = (__bridge NSView *)host_ptr;
-        MiraTrayEDRView *view = overlay_for(host);
-        NSScreen *screen = host.window.screen;
-        if (!rgba || screen.maximumPotentialExtendedDynamicRangeColorComponentValue <= 1.0) {
-            if (view) {
-                view.hidden = YES;
-                ((CAMetalLayer *)view.layer).wantsExtendedDynamicRangeContent = NO;
-            }
-            return false;
-        }
-        if (!view) view = make_overlay(host);
-        if (!view) return false;
-
-        NSRect bounds = host.bounds;
-        CGFloat side = MIN(20.0, MIN(bounds.size.width,bounds.size.height));
-        if (side <= 0) return false;
-        view.frame = NSMakeRect(NSMidX(bounds)-side/2, NSMidY(bounds)-side/2, side, side);
-        CAMetalLayer *layer = (CAMetalLayer *)view.layer;
-        CGFloat scale = host.window.backingScaleFactor;
-        layer.contentsScale = scale;
-        layer.drawableSize = CGSizeMake(side*scale,side*scale);
-        layer.wantsExtendedDynamicRangeContent = YES;
-        view.hidden = NO;
-
-        MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB width:64 height:64 mipmapped:NO];
-        id<MTLTexture> texture = [layer.device newTextureWithDescriptor:descriptor];
-        id<CAMetalDrawable> drawable = layer.nextDrawable;
-        id<MTLCommandBuffer> buffer = [view.queue commandBuffer];
-        if (!texture || !drawable || !buffer) {
-            view.hidden = YES;
-            layer.wantsExtendedDynamicRangeContent = NO;
-            return false;
-        }
-        [texture replaceRegion:MTLRegionMake2D(0,0,64,64) mipmapLevel:0 withBytes:rgba bytesPerRow:256];
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = drawable.texture;
-        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0);
-        id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
-        if (!encoder) {
-            view.hidden = YES;
-            layer.wantsExtendedDynamicRangeContent = NO;
-            return false;
-        }
-        float params[4] = {
-            drawable.texture.width, drawable.texture.height,
-            MIN(2.6, MAX(1.0,screen.maximumExtendedDynamicRangeColorComponentValue))
-        };
-        [encoder setRenderPipelineState:view.pipeline];
-        [encoder setFragmentTexture:texture atIndex:0];
-        [encoder setFragmentBytes:&params length:sizeof(params) atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [encoder endEncoding];
-        [buffer presentDrawable:drawable];
-        [buffer commit];
-        return true;
+// Feed native pixels to a single MTKView throughout the connected session.
+bool mira_tray_edr_draw(void *host_ptr, const uint8_t *rgba, bool alert_active) {
+    NSView *host = (__bridge NSView *)host_ptr;
+    MiraTrayEDRView *view = overlay_for(host);
+    NSScreen *screen = host.window.screen;
+    const NSRect bounds = host.bounds;
+    const CGFloat side = MIN(20.0, MIN(bounds.size.width,bounds.size.height));
+    if (!rgba || side <= 0 || screen.maximumPotentialExtendedDynamicRangeColorComponentValue <= 1.0) {
+        [view removeFromSuperview];
+        return false;
     }
-    return false;
+    const NSRect frame = NSMakeRect(NSMidX(bounds)-side/2, NSMidY(bounds)-side/2, side, side);
+    if (!view) view = make_overlay(host, frame);
+    if (!view) return false;
+    if (!NSEqualRects(view.frame, frame)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        view.frame = frame;
+        [CATransaction commit];
+    }
+    view.pixels = [NSData dataWithBytes:rgba length:64*64*4];
+    view.alertActive = alert_active;
+    [view setNeedsDisplay:YES];
+    return view.presented;
 }

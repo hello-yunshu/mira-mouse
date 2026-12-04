@@ -346,7 +346,16 @@ pub fn draw_mouse_icon(
     let size = ICON_SIZE;
     let outer = mouse_shape_bounds(size);
 
-    // 1. 外轮廓（圆角矩形描边）
+    let pulse = if style.alert_highlight && !state.mouse_charging {
+        style.alert_pulse
+    } else {
+        0
+    };
+    let outline = style.alert_stroke(
+        style.outline,
+        state.mouse_battery,
+        state.low_battery_threshold,
+    );
     canvas.stroke_rounded_rect(
         outer.0,
         outer.1,
@@ -354,12 +363,42 @@ pub fn draw_mouse_icon(
         outer.3,
         SHAPE_RADIUS,
         OUTLINE_WIDTH,
-        style.alert_stroke(
-            style.outline,
-            state.mouse_battery,
-            state.low_battery_threshold,
-        ),
+        outline,
     );
+    // Grow inward first, then feather one pixel outward at the peak.
+    // Keep the center and battery fill fixed.
+    let outer_coverage = (i32::from(pulse) * 3 - 510).clamp(0, 255);
+    if outer_coverage > 0 {
+        let mut edge = outline;
+        edge.a = (i32::from(edge.a) * outer_coverage / 255) as u8;
+        canvas.stroke_rounded_rect(
+            outer.0 - 1,
+            outer.1 - 1,
+            outer.2 + 1,
+            outer.3 + 1,
+            SHAPE_RADIUS + 1,
+            1,
+            edge,
+        );
+    }
+    for ring in 0..2 {
+        let coverage = (i32::from(pulse) * 2 - ring * 255).clamp(0, 255);
+        if coverage == 0 {
+            break;
+        }
+        let inset = OUTLINE_WIDTH + ring;
+        let mut color = outline;
+        color.a = (i32::from(color.a) * coverage / 255) as u8;
+        canvas.stroke_rounded_rect(
+            outer.0 + inset,
+            outer.1 + inset,
+            outer.2 - inset,
+            outer.3 - inset,
+            SHAPE_RADIUS - inset,
+            1,
+            color,
+        );
+    }
 
     // 内部区域（轮廓 + 间隙之后）
     let inset = OUTLINE_WIDTH + OUTLINE_GAP;
@@ -489,22 +528,53 @@ pub fn draw_mouse_icon(
         );
     }
 
-    // 3. 中键（圆角矩形，亮色）
-    // fill_rounded_rect 是半开区间 [x0, x1)，传入 wheel_right = wheel_left + WHEEL_WIDTH
-    // 绘制 WHEEL_WIDTH 像素宽（x = wheel_left..wheel_right-1），中心 = center_x，与电量填充
-    // 绕开区域（中心 = center_x）对称。曾误用 wheel_right + 1 导致 8 像素宽、偏右 0.5px。
+    // Keep the existing center and height. Fade in up to two columns per side.
+    let wheel = style.alert_stroke(
+        style.outline_secondary,
+        state.mouse_battery,
+        state.low_battery_threshold,
+    );
+    let radius = WHEEL_WIDTH / 2;
     canvas.fill_rounded_rect(
         wheel_left,
         wheel_top,
         wheel_right,
         wheel_bottom,
-        WHEEL_WIDTH / 2,
-        style.alert_stroke(
-            style.outline_secondary,
-            state.mouse_battery,
-            state.low_battery_threshold,
-        ),
+        radius,
+        wheel,
     );
+    for width in 1..=2 {
+        let coverage = (i32::from(pulse) * 2 - (width - 1) * 255).clamp(0, 255);
+        if coverage == 0 {
+            break;
+        }
+        let mut edge = wheel;
+        edge.a = (i32::from(edge.a) * coverage / 255) as u8;
+        let previous = width - 1;
+        for y in wheel_top..wheel_bottom {
+            for x in wheel_left - width..wheel_right + width {
+                if is_inside_rounded_rect(
+                    x,
+                    y,
+                    wheel_left - width,
+                    wheel_top,
+                    wheel_right + width,
+                    wheel_bottom,
+                    radius + width,
+                ) && !is_inside_rounded_rect(
+                    x,
+                    y,
+                    wheel_left - previous,
+                    wheel_top,
+                    wheel_right + previous,
+                    wheel_bottom,
+                    radius + previous,
+                ) {
+                    canvas.blend_pixel(x, y, edge);
+                }
+            }
+        }
+    }
 
     // 4. 充电闪电（多边形，叠加在中心）
     if state.mouse_charging {
@@ -1020,6 +1090,29 @@ mod tests {
         let light_style = TrayVisualStyle::from_settings(&test_settings(), TrayTheme::Light);
         let light_bytes = render_mouse_icon_rgba(&state, &light_style);
         assert_eq!(&light_bytes[bolt_idx..bolt_idx + 4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn warning_breath_thickens_symmetrically_and_keeps_the_fill_fixed() {
+        let state = make_state(Some(20), false);
+        let mut style = make_style();
+        style.alert_highlight = true;
+        let idle = render_mouse_icon_rgba(&state, &style);
+        style.alert_pulse = 128;
+        let half = render_mouse_icon_rgba(&state, &style);
+        style.alert_pulse = 255;
+        let peak = render_mouse_icon_rgba(&state, &style);
+
+        for x in [8, 13, 14, 27, 28, 36, 37] {
+            let y = if x < 20 { 32 } else { 19 };
+            assert_eq!(rgba_pixel(&idle, x, y)[3], 0);
+            assert!(rgba_pixel(&half, x, y)[3] <= rgba_pixel(&peak, x, y)[3]);
+            assert_eq!(rgba_pixel(&peak, x, y)[3], 255);
+        }
+        assert_eq!(rgba_pixel(&peak, 7, 32)[3], 0);
+        assert_eq!(rgba_pixel(&peak, 27, 19), rgba_pixel(&peak, 37, 19));
+        assert_eq!(rgba_pixel(&peak, 28, 19), rgba_pixel(&peak, 36, 19));
+        assert_eq!(rgba_pixel(&idle, 32, 51), rgba_pixel(&peak, 32, 51));
     }
 
     #[test]
