@@ -597,18 +597,21 @@ impl MacNativeTrayController {
         if self.last_cache_key.as_ref() != Some(&cache_key) {
             if let Some(view) = &self.status_view {
                 view.ivars().alert_active.set(style.alert_highlight);
-                *view.ivars().edr_frames.borrow_mut() = state.connected.then(|| {
-                    (
-                        render_mouse_icon_rgba_macos(
-                            state,
-                            &style.with_auto_theme(TrayTheme::Light),
-                        ),
-                        render_mouse_icon_rgba_macos(
-                            state,
-                            &style.with_auto_theme(TrayTheme::Dark),
-                        ),
-                    )
-                });
+                // Keep the steady icon on AppKit. Metal is only needed while
+                // a low-battery alert uses extended brightness.
+                *view.ivars().edr_frames.borrow_mut() = (state.connected && style.alert_highlight)
+                    .then(|| {
+                        (
+                            render_mouse_icon_rgba_macos(
+                                state,
+                                &style.with_auto_theme(TrayTheme::Light),
+                            ),
+                            render_mouse_icon_rgba_macos(
+                                state,
+                                &style.with_auto_theme(TrayTheme::Dark),
+                            ),
+                        )
+                    });
                 if style.icon_color_mode == TrayIconColorMode::Auto {
                     // 预先渲染两套图像。MiraStatusView 按自身当前
                     // effectiveAppearance 选择，背景变化时不需要等待 Rust
