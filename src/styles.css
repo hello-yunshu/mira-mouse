@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Mira Mouse — stable content surfaces + glass floating surfaces */
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* 中文字族必须显式写进来。只留一个 sans-serif 时，汉字走的是系统字体回退：
+     Windows 会挑机器上"恰好装着"的那个中文字体，本机是 NotoSansSC-VF.ttf —— 一个
+     17MB 的可变字体，DirectWrite 每取一次字形度量都要做变化实例化，首帧布局因此
+     多花 35~40ms（实测 108→66ms，启动长帧阻塞 145→101ms）。显式声明后走平台默认
+     中文字体（Windows = 微软雅黑，macOS 仍是 PingFang），也顺带让不同机器的中文
+     观感一致，而不是取决于装没装 Noto。字族顺序保证拉丁仍用 Segoe UI / SF。 */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif;
   font-size: 14px;
   --text: #282631;
   color: var(--text);
@@ -1414,6 +1420,9 @@ body:has(.platform-fallback:not(.web-preview)) {
   --metric-visibility-duration: 200ms;
   z-index: 3;
   display: grid;
+  /* 层尺寸由锚点测得，内容必须居中在层内而不是把层撑高：NumberFlow 的
+     字符盒自带滚动遮罩留白，比纯文本行盒高，若不锁行轨道会把数字整体下推。 */
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   pointer-events: none;
   transition:
@@ -1456,24 +1465,6 @@ body:has(.platform-fallback:not(.web-preview)) {
   align-items: end;
   opacity: 1;
   will-change: opacity;
-  transition: opacity 190ms var(--motion-ease-standard);
-}
-.shared-control-metric-face.is-next {
-  opacity: 0;
-}
-.shared-control-metric-value.is-transitioning[data-transition="crossfade"] .shared-control-metric-face.is-current {
-  opacity: 0;
-}
-.shared-control-metric-value.is-transitioning[data-transition="crossfade"] .shared-control-metric-face.is-next {
-  opacity: 1;
-}
-.shared-control-metric-value.is-transitioning[data-transition="flip"] .shared-control-metric-face.is-current {
-  opacity: 0;
-  transition: opacity 70ms var(--motion-ease-standard);
-}
-.shared-control-metric-value.is-transitioning[data-transition="flip"] .shared-control-metric-face.is-next {
-  opacity: 1;
-  transition: opacity 50ms var(--motion-ease-standard);
 }
 .shared-control-metric-text {
   color: var(--text);
@@ -1483,74 +1474,86 @@ body:has(.platform-fallback:not(.web-preview)) {
   font-weight: 720;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
+  /* 字号/字距跟着层几何一起过渡。
+     换上下文时若让字号瞬切，数字盒宽度会一步变窄，而盒子是居中的，左右两边同时
+     各移 6px——挂在右边缘上的单位就会"跳"一下（实测 Hz 这边正好 6.2px）。做成
+     过渡后宽度连续收放，单位只是顺着边缘滑动，不再有跳变。 */
+  transition:
+    font-size var(--shared-geometry-duration) cubic-bezier(.32, .72, 0, 1),
+    letter-spacing var(--shared-geometry-duration) cubic-bezier(.32, .72, 0, 1);
 }
 .shared-control-metric-face[data-variant="dpi"] .shared-control-metric-text {
   font-size: 36px;
   letter-spacing: -.05em;
 }
-.metric-flip-digits {
-  position: relative;
+/* NumberFlow 只负责字符滚动；字号/字重/字距继续由 .shared-control-metric-text
+   继承下去，这里只保证它作为内联块参与原有基线排版。 */
+.metric-quantity {
   display: inline-block;
-  vertical-align: bottom;
+  vertical-align: baseline;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  font-kerning: none;
+  /* 字符盒 = 1em 行盒 + 上下各两份滚动遮罩留白，整体约 1.535em，比 Mira 的
+     0.98em 行盒高 0.555em。把多出的部分上下各减一半，盒子就回到原行盒高度，
+     单位 em 的 bottom 偏移才能继续落在原来的位置；负外边距不改基线，数字本身
+     的落点保持不变。0.2775em 随字号缩放，DPI(36px) 与回报率(30px) 共用。 */
+  margin-block: -0.2775em;
 }
-.metric-flip-sizer { visibility: hidden; }
-.metric-flip-digit {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--metric-digit-position) * (100% / var(--metric-target-digits)));
-  width: calc(100% / var(--metric-target-digits));
-  perspective: 90px;
+.metric-quantity-static {
+  display: inline-block;
+  vertical-align: baseline;
 }
-.metric-flip-digit-face {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  opacity: 0;
-  letter-spacing: 0;
-  transform: rotateX(-78deg);
-  transform-origin: 50% 50%;
-  backface-visibility: hidden;
-}
-.metric-flip-digit-face.is-static,
-.metric-flip-digit-face.is-initial {
-  opacity: 1;
-  transform: rotateX(0deg);
-}
-.shared-control-metric-value.is-transitioning[data-transition="flip"] .metric-flip-digit-face.is-initial {
-  animation: metric-digit-current 76ms cubic-bezier(.45, 0, .75, .25) var(--metric-digit-delay) both;
-}
-.shared-control-metric-value.is-transitioning[data-transition="flip"] .metric-flip-digit-face.is-cycle {
-  animation: metric-digit-cycle 76ms linear var(--metric-digit-delay) both;
-}
-.shared-control-metric-value.is-transitioning[data-transition="flip"] .metric-flip-digit-face.is-final {
-  animation: metric-digit-settle 92ms cubic-bezier(.2, .75, .25, 1) var(--metric-digit-delay) both;
-}
-@keyframes metric-digit-current {
-  0%, 48% { opacity: 1; transform: rotateX(0deg); }
-  100% { opacity: 0; transform: rotateX(78deg); }
-}
-@keyframes metric-digit-cycle {
-  0% { opacity: 0; transform: rotateX(-78deg); }
-  24%, 64% { opacity: 1; transform: rotateX(0deg); }
-  100% { opacity: 0; transform: rotateX(78deg); }
-}
-@keyframes metric-digit-settle {
-  0% { opacity: 0; transform: rotateX(-78deg); }
-  100% { opacity: 1; transform: rotateX(0deg); }
-}
-.shared-control-metric-face > em {
+/* 单位：一行高的滚动窗口，旧的向上滚出、新的自下滚入，与数字同曲线同时长。
+   窗口宽度取最长标签（DPI 比 Hz 宽），标签脱离文档流，宽度变化不会推动数字。
+   行高钉成窗口高度，滚动的位移量才与"一行"严格相等。 */
+.shared-control-metric-face > .metric-unit {
   position: absolute;
   left: 100%;
   bottom: 4px;
   margin-left: 5px;
   padding-bottom: 3px;
+  display: inline-block;
+  /* 全局是 border-box：这里 18px = 15px 行高 + 3px 基线补偿的 padding，
+     少算了就会把单位文字的下沿裁掉。 */
+  height: 18px;
+  overflow: hidden;
   color: var(--muted);
   font-size: 13px;
   font-style: normal;
   font-weight: 650;
+  line-height: 15px;
   white-space: nowrap;
+  /* 必须左对齐。窗口宽度取两行里的长边（滚 DPI→Hz 时是 22.16），摘掉上一行后
+     会缩到 17.25；若文字居中，字形会在动画结束后再平移到 2.5px 左边，看起来像
+     收尾时"跳了一下"。左对齐后窗口只从右边缩，字形左边缘始终贴着数字的 5px 间距。 */
+  text-align: left;
+  /* 窗口上下各留一点淡出，和数字自己的滚动遮罩同一比例（约 0.25 行高），
+     否则 13px 的字在硬边上会被切出刀口。 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 93%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 93%, transparent 100%);
+}
+.metric-unit-track { display: block; }
+.metric-unit-line { display: block; height: 15px; line-height: 15px; }
+.metric-unit[data-rolling="true"] .metric-unit-track {
+  /* 360ms：比数字的 600ms 短一档，单位先翻完，数字收尾时不拖着标签一起动。 */
+  animation: metric-unit-roll 360ms cubic-bezier(.2, .6, .25, 1) both;
+}
+@keyframes metric-unit-roll {
+  from { transform: translateY(0); }
+  to { transform: translateY(-15px); }
+}
+/* 位数增减时，NumberFlow 的布局宽度瞬变、视觉宽度用 scaleX 走 600ms。单位挂在布局
+   宽度上，所以先被瞬移了 delta；这里从 -delta 起滑回 0，时长/曲线与数字的宽度补偿
+   完全一致（必须同步改 App.tsx 的 METRIC_ROLL_TIMING），读到的就是"数字一边变宽，
+   单位一边让位"，而不是瞬跳。 */
+.metric-unit.is-shifting {
+  animation: metric-unit-shift 600ms cubic-bezier(.32, .72, 0, 1) both;
+}
+@keyframes metric-unit-shift {
+  from { transform: translateX(var(--metric-unit-shift, 0px)); }
+  to { transform: translateX(0); }
 }
 .shared-control-surface {
   z-index: 0;

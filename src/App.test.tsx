@@ -343,23 +343,21 @@ describe('Mira shell', () => {
     expect(metricLayer).toHaveAttribute('data-variant', 'hertz');
     expect(metricLayer).toHaveAttribute('data-positioned', 'true');
     const metricValue = metricLayer?.querySelector('.shared-control-metric-value');
-    expect(metricValue?.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1600DPI');
-    expect(metricValue?.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-    let incomingMetricFace: Element | null = null;
+    // 换模式后仍在 50ms 内：还是旧读数，没有提前跳变。
+    expect(metricValue?.querySelector('.shared-control-metric-text')).toHaveTextContent('1600');
+    expect(metricValue?.querySelector('.metric-unit-line.is-current')).toHaveTextContent('DPI');
     await waitFor(() => {
-      expect(metricValue).toHaveAttribute('data-transition', 'flip');
-      incomingMetricFace = metricValue?.querySelector('.shared-control-metric-face.is-next') ?? null;
-      expect(incomingMetricFace).toBeInTheDocument();
+      expect(metricValue?.querySelector('.shared-control-metric-text')).toHaveTextContent('1000');
+      expect(metricValue?.querySelector('.metric-unit-line.is-current')).toHaveTextContent('Hz');
     });
-    const pollingTerminalDigit = metricValue?.querySelector(
-      '.shared-control-metric-face.is-next [data-flip-last="true"]',
-    );
-    expect(pollingTerminalDigit).toBeInTheDocument();
-    fireEvent.animationEnd(pollingTerminalDigit!, { animationName: 'metric-digit-settle' });
+    // 只有一块画面：DPI 与回报率共用同一个数字，不是两个画面互相替换。
+    expect(metricValue?.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+    const incomingMetricFace = metricValue?.querySelector('.shared-control-metric-face') ?? null;
+    expect(incomingMetricFace?.querySelector('.metric-unit-line.is-current')).toHaveTextContent('Hz');
     await waitFor(() => {
-      expect(metricLayer?.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-    });
-    expect(metricLayer?.querySelector('.shared-control-metric-face.is-current')).toBe(incomingMetricFace);
+      expect(metricValue?.querySelector('.metric-unit-line.is-previous')).not.toBeInTheDocument();
+    }, { timeout: 1500 });
+    expect(metricLayer?.querySelector('.shared-control-metric-face')).toBe(incomingMetricFace);
     expect(document.querySelector('.shared-control-context')).toBe(contextLayer);
     expect(contextLayer).toHaveAttribute('data-visible', 'true');
     expect(contextLayer).toHaveAttribute('data-sync', 'metric');
@@ -376,11 +374,13 @@ describe('Mira shell', () => {
     expect(new Set(summaryDelays).size).toBeGreaterThan(1);
 
     fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
-    expect(metricValue?.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1000Hz');
-    expect(metricValue?.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
+    // 换回 DPI 时仍是同一个数字实例，从 1000 滚回 1600。
+    expect(metricValue?.querySelector('.shared-control-metric-text')).toHaveTextContent('1000');
     await waitFor(() => {
-      expect(metricValue?.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1600DPI');
+      expect(metricValue?.querySelector('.shared-control-metric-text')).toHaveTextContent('1600');
+      expect(metricValue?.querySelector('.metric-unit-line.is-current')).toHaveTextContent('DPI');
     });
+    expect(metricValue?.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('tab', { name: '灯光' }));
     expect(document.querySelector('.shared-control-metric')).toBe(metricLayer);
@@ -422,65 +422,43 @@ describe('Mira shell', () => {
     const metricLayer = document.querySelector('.shared-control-metric')!;
     expect(document.querySelector('.control-stage')).toHaveAttribute('data-control-mode', 'polling');
     await waitFor(() => {
-      expect(metricLayer.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-      expect(metricLayer.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1000Hz');
+      expect(metricLayer.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+      expect(metricLayer.querySelector('.shared-control-metric-text')).toHaveTextContent('1000');
+      expect(metricLayer.querySelector('.metric-unit-line.is-current')).toHaveTextContent('Hz');
     });
   });
-  it('commits an edited metric on the real flip boundary', async () => {
+  it('applies an edited DPI through the shared number without rebuilding the face', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('查看演示'));
+
+    const metricValue = document.querySelector('.shared-control-metric-value')!;
+    const face = metricValue.querySelector('.shared-control-metric-face');
+    expect(metricValue.querySelector('.shared-control-metric-text')).toHaveTextContent('1600');
 
     fireEvent.click(screen.getByRole('button', { name: '当前 DPI：1600，点击编辑' }));
     let dialog = await screen.findByRole('dialog', { name: '编辑第 4 档 DPI' });
     fireEvent.change(within(dialog).getByLabelText('DPI 数值'), { target: { value: '9300' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '应用' }));
 
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-    let terminalDigit: Element | null = null;
+    // 同一物理量内改值：画面元素保持不变，数字由 NumberFlow 就地续接滚动。
     await waitFor(() => {
-      terminalDigit = metricValue.querySelector('[data-flip-last="true"]');
-      expect(terminalDigit).toBeInTheDocument();
+      expect(metricValue.querySelector('.shared-control-metric-text')).toHaveTextContent('9300');
     });
-    fireEvent.animationEnd(terminalDigit!, { animationName: 'metric-digit-settle' });
-    await waitFor(() => {
-      expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('9300DPI');
-    });
+    expect(metricValue.querySelector('.shared-control-metric-face')).toBe(face);
+    // 只有一块画面，单位不动。
+    expect(metricValue.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+    expect(metricValue.querySelector('.metric-unit-line.is-current')).toHaveTextContent('DPI');
 
     fireEvent.click(screen.getByRole('button', { name: '当前 DPI：9300，点击编辑' }));
     dialog = await screen.findByRole('dialog', { name: '编辑第 4 档 DPI' });
     fireEvent.change(within(dialog).getByLabelText('DPI 数值'), { target: { value: '500' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '应用' }));
 
-    let incomingFace: Element | null = null;
     await waitFor(() => {
-      expect(metricValue).toHaveAttribute('data-transition', 'flip');
-      incomingFace = metricValue.querySelector('.shared-control-metric-face.is-next');
-      expect(incomingFace?.querySelector('.metric-flip-sizer')).toHaveTextContent('500');
-      expect(incomingFace?.querySelector('em')).toHaveTextContent('DPI');
+      expect(metricValue.querySelector('.shared-control-metric-text')).toHaveTextContent('500');
     });
-
-    const digitSlots = [...incomingFace!.querySelectorAll<HTMLElement>('.metric-flip-digit')];
-    expect(digitSlots).toHaveLength(4);
-    expect([...digitSlots[0].querySelectorAll('.metric-flip-digit-face')].map((face) => face.textContent))
-      .toEqual(['9', '8', '7', '6', '5', '4', '3', '2', '1', '0', ' ']);
-    expect([...digitSlots[1].querySelectorAll('.metric-flip-digit-face')].map((face) => face.textContent))
-      .toEqual(['3', '4', '5']);
-    expect([...digitSlots[2].querySelectorAll('.metric-flip-digit-face')].map((face) => face.textContent))
-      .toEqual(['0']);
-    expect([...digitSlots[3].querySelectorAll('.metric-flip-digit-face')].map((face) => face.textContent))
-      .toEqual(['0']);
-    expect(digitSlots[2].querySelector('.metric-flip-digit-face')).toHaveClass('is-static');
-    expect(digitSlots[3].querySelector('.metric-flip-digit-face')).toHaveClass('is-static');
-    const lastFinalDigit = incomingFace!.querySelector('[data-flip-last="true"]');
-    expect(lastFinalDigit).toBeInTheDocument();
-    expect(lastFinalDigit?.textContent).toBe(' ');
-    expect(lastFinalDigit).toHaveAttribute('style', '--metric-digit-delay: 520ms;');
-    fireEvent.animationEnd(lastFinalDigit!, { animationName: 'metric-digit-settle' });
-    await waitFor(() => {
-      expect(metricValue.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-    });
-    expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toBe(incomingFace);
-    expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('500DPI');
+    expect(metricValue.querySelector('.shared-control-metric-face')).toBe(face);
+    // 真实按钮始终是静态几何锚点：读数立即落到最终值，不参与滚动。
     expect(document.querySelector('.primary-reading > .live-value')).not.toBeInTheDocument();
     expect(document.querySelector('.primary-reading > strong')).toHaveTextContent('500');
   });
@@ -552,11 +530,10 @@ describe('Mira shell', () => {
   });
 });
 
-// P0-B: DPI/回报率数字翻牌时序测试
-// 上下文切换时翻牌在缩放早期（contextTransitionDelay=50ms）启动。
-// 缓动曲线 cubic-bezier(.32, .72, 0, 1) 极激进，50ms 时缩放已推进约
-// 60% 视觉距离，翻牌与缩放剩余部分并行，入场自然融入缩放过程。
-describe('MorphingMetricValue context flip timing (P0-B)', () => {
+// 共享主数字：NumberFlow 只负责字符滚动与位数增减，位置、尺寸、单位仍由 Mira 的
+// 共享数字层负责。这里断言的是"谁在什么时候换画面"这类状态语义；真实 CSS / WAAPI
+// 动效由实际运行（首页 mock 设备）验收，jsdom 不适合宣称动效已通过。
+describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
   beforeEach(() => {
     invokeMock.mockRejectedValue(new Error('not mocked'));
   });
@@ -565,182 +542,160 @@ describe('MorphingMetricValue context flip timing (P0-B)', () => {
     vi.useRealTimers();
   });
 
-  it('does not start flip before 50ms (49ms still idle)', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
+  const face = () => document.querySelector<HTMLElement>('.shared-control-metric-face')!;
+  const unit = () => document.querySelector<HTMLElement>('.shared-control-metric-face .metric-unit')!;
+  const digits = () => document.querySelector<HTMLElement>('.shared-control-metric-text')!;
+  const shownUnit = () => document.querySelector<HTMLElement>('.metric-unit-line.is-current')!;
+  const previousUnit = () => document.querySelector<HTMLElement>('.metric-unit-line.is-previous');
 
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-    expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1600DPI');
-
-    // 切换到回报率（metric-to-metric context change）
-    vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-
-    // 49ms 时：尚未开始翻牌，next face 不存在
-    await vi.advanceTimersByTimeAsync(49);
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-  });
-
-  it('starts flip at ~50ms during zoom (is-transitioning appears)', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-
-    // 50ms 时：setTimeout 触发 prepareTransition，rAF 注册
-    await vi.advanceTimersByTimeAsync(50);
-    // 推进 rAF 队列让 next face 和 is-transitioning 生效（rAF 嵌套 2 帧 + 渲染）
-    await vi.advanceTimersByTimeAsync(60);
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).toBeInTheDocument();
-    expect(metricValue).toHaveClass('is-transitioning');
-  });
-
-  it('starts flip well before zoom completes (50ms << 340ms geometry)', async () => {
-    // 缩放几何变形时长 340ms，翻牌在 50ms（缩放早期）启动，
-    // 与缩放大部分时段重叠，而不是等缩放完全结束。
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-
-    // 推进到 120ms：翻牌已开始；缩放（340ms）仍在进行
-    await vi.advanceTimersByTimeAsync(120);
-    await vi.advanceTimersByTimeAsync(60); // 推进 rAF
-    expect(metricValue).toHaveClass('is-transitioning');
-  });
-
-  it('overlaps flip with most of the zoom (~290ms shared)', async () => {
-    // 翻牌在 50ms 启动，缩放在 340ms 结束，重叠约 290ms。
-    // 验证 50ms 时翻牌已开始（缩放还有大量视觉距离）。
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-
-    // 推进 50ms + rAF：翻牌已开始（此时缩放还有 ~290ms 才结束）
-    await vi.advanceTimersByTimeAsync(50);
-    await vi.advanceTimersByTimeAsync(60);
-    expect(metricValue).toHaveClass('is-transitioning');
-  });
-
-  it('cancels old animation on rapid reverse DPI -> polling -> DPI', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-    expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1600DPI');
-
-    vi.useFakeTimers();
-    // DPI -> 回报率（contextKey 改变，触发 50ms 延迟翻牌）
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-    // 25ms 后（< 50ms，翻牌尚未开始）快速切回 DPI
-    await vi.advanceTimersByTimeAsync(25);
-    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
-
-    // 推进所有 timers，确保旧动画被取消，无残留 nextValue
-    await vi.advanceTimersByTimeAsync(600);
-
-    // 不应有残留的 next face（旧动画已取消）
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-    // current face 应仍然是 DPI（未因旧 timeout 提交错误值）
-    expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1600DPI');
-  });
-
-  it('preserves flip behavior under prefers-reduced-motion without crashing', async () => {
-    // prefers-reduced-motion 由 CSS 媒体查询处理（styles.css 把动画时长压到 0.01ms），
-    // JS 端 contextTransitionDelay 仍为 50ms。验证翻牌时序不受影响且不崩溃。
-    // jsdom 不实现 matchMedia，App.tsx 也不依赖它，所以无需 polyfill。
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-
-    // 49ms 时未开始（与正常模式相同）
-    await vi.advanceTimersByTimeAsync(49);
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-
-    // 50ms 后开始（CSS 动画时长不影响 JS 时序）
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.advanceTimersByTimeAsync(60);
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).toBeInTheDocument();
-  });
-
-  it('DPI → 回报率 → DPI → 回报率 最终状态正确', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    // DPI → 回报率
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-
-    // 回报率 → DPI
-    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-
-    // DPI → 回报率（最终状态）
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-
-    // 最终应为回报率值（非 DPI 残留）
-    const currentFace = metricValue.querySelector('.shared-control-metric-face.is-current');
-    expect(currentFace).toBeInTheDocument();
-    expect(currentFace?.textContent).not.toContain('DPI');
-    expect(currentFace?.textContent).toMatch(/Hz/);
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
-  });
-
-  it('翻牌后最终数字和单位正确', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    // 切换到回报率
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-    // 完成翻牌（50ms 延迟 + 动画 + fallback timeout）
-    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
-
-    // 最终值应包含 Hz 单位（回报率），不包含 DPI
-    const currentFace = metricValue.querySelector('.shared-control-metric-face.is-current');
-    expect(currentFace).toBeInTheDocument();
-    expect(currentFace?.textContent).toMatch(/\d+\s*Hz/);
-    expect(currentFace?.textContent).not.toContain('DPI');
-  });
-
-  it('旧 fallback timeout 不得提交过期值', async () => {
-    render(<App />);
-    fireEvent.click(screen.getByText('查看演示'));
-    const metricValue = document.querySelector('.shared-control-metric-value')!;
-
-    vi.useFakeTimers();
-    // DPI → 回报率（触发 50ms 延迟翻牌）
-    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
-    // 推进到 50ms 后翻牌开始，fallback timeout 已调度
-    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(60); }); // rAF 推进
-
-    // 快速切回 DPI（应在 fallback timeout 触发前）
-    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
-    // 推进足够时间让旧 fallback timeout 本应触发（如果未被取消）
+  /** 假定时器下，单位清理计时器是在 effect 里创建的：如果 effect 在本轮推进结束后
+   *  才被冲刷，它的计时器还没被推进过，所以要多推一轮才能真正滚完。
+   *  每轮时长要盖住单位的滚动 + 清理窗口（360ms 滚动 + 80ms 摘除）。 */
+  async function settle() {
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  }
 
-    // current face 应为 DPI（旧 timeout 未提交回报率的过期值）
-    expect(metricValue.querySelector('.shared-control-metric-face.is-current')).toHaveTextContent('1600DPI');
-    // 不应有残留的回报率 next face
-    expect(metricValue.querySelector('.shared-control-metric-face.is-next')).not.toBeInTheDocument();
+  async function setDpiViaDialog(from: string, to: string) {
+    fireEvent.click(screen.getByRole('button', { name: `当前 DPI：${from}，点击编辑` }));
+    const dialog = await screen.findByRole('dialog', { name: '编辑第 4 档 DPI' });
+    fireEvent.change(within(dialog).getByLabelText('DPI 数值'), { target: { value: to } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '应用' }));
+  }
+
+  it('同一物理量内换值复用同一个 NumberFlow 实例', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+
+    const faceBefore = face();
+    const digitsBefore = digits();
+    expect(digitsBefore).toHaveTextContent('1600');
+
+    await setDpiViaDialog('1600', '9300');
+    await waitFor(() => expect(digits()).toHaveTextContent('9300'));
+
+    // 画面与数字节点都不重建：NumberFlow 从当前视觉状态续接滚动，
+    // 而不是重建后从 0 或终值硬切。
+    expect(face()).toBe(faceBefore);
+    expect(digits()).toBe(digitsBefore);
+    // 同一模式内换值不动单位，也不产生第二个画面。
+    expect(shownUnit()).toHaveTextContent('DPI');
+    expect(unit()).toHaveAttribute('data-rolling', 'false');
+    expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+  });
+
+  it('DPI ↔ 回报率是同一个数字滚过去，单位同步翻滚', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+    const faceBefore = face();
+    const digitsBefore = digits();
+    expect(shownUnit()).toHaveTextContent('DPI');
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+
+    // 形变刚起步时仍是旧读数：延后切换的只是字号与内容，不是"整块换掉"。
+    await act(async () => { await vi.advanceTimersByTimeAsync(49); });
+    expect(digits()).toHaveTextContent('1600');
+    expect(unit()).toHaveAttribute('data-rolling', 'false');
+
+    // 50ms 交接：同一个画面、同一个数字节点改成新读数，单位窗口开始向下翻。
+    await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+    expect(face()).toBe(faceBefore);
+    expect(digits()).toBe(digitsBefore);
+    expect(digits()).toHaveTextContent('1000');
+    expect(unit()).toHaveAttribute('data-rolling', 'true');
+    expect(previousUnit()).toHaveTextContent('DPI');
+    expect(shownUnit()).toHaveTextContent('Hz');
+    // 始终只有一块画面，不存在"两个数字互相替换"的第二层。
+    expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+
+    // 滚完以后上一行单位被摘掉，窗口里只剩当前单位。
+    await settle();
+    expect(previousUnit()).not.toBeInTheDocument();
+    expect(unit()).toHaveAttribute('data-rolling', 'false');
+    expect(shownUnit()).toHaveTextContent('Hz');
+  });
+
+  it('交接前快速回切不留上一行单位', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(25); });
+    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
+    await settle();
+
+    expect(digits()).toHaveTextContent('1600');
+    expect(shownUnit()).toHaveTextContent('DPI');
+    expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+    expect(previousUnit()).not.toBeInTheDocument();
+  });
+
+  it('交接中切到没有主数字的灯光页：层隐藏但读数保留', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    expect(digits()).toHaveTextContent('1000');
+
+    fireEvent.click(screen.getByRole('tab', { name: '灯光' }));
+    await settle();
+    expect(document.querySelector('.shared-control-metric')).toHaveAttribute('data-visible', 'false');
+    expect(digits()).toHaveTextContent('1000');
+    expect(previousUnit()).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await settle();
+    expect(document.querySelector('.shared-control-metric')).toHaveAttribute('data-visible', 'true');
+    expect(digits()).toHaveTextContent('1000');
+    expect(shownUnit()).toHaveTextContent('Hz');
+  });
+
+  it('三标签快速连续切换后收敛到最新目标，无错误单位或残影', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+    const metricLayer = document.querySelector('.shared-control-metric');
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(80); });
+    fireEvent.click(screen.getByRole('tab', { name: '灯光' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(70); });
+    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
+    await settle();
+
+    expect(document.querySelector('.control-stage')).toHaveAttribute('data-control-mode', 'performance');
+    expect(document.querySelector('.shared-control-metric')).toBe(metricLayer);
+    expect(metricLayer).toHaveAttribute('data-visible', 'true');
+    expect(digits()).toHaveTextContent('1600');
+    expect(shownUnit()).toHaveTextContent('DPI');
+    expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
+    expect(previousUnit()).not.toBeInTheDocument();
+  });
+
+  it('页面退场快照把滚轮数字冻结成静态文本，并复位单位窗口', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+    expect(digits()).toBeInTheDocument();
+
+    // 故意在单位翻滚过程中导航：快照必须拿到落定画面而不是半截窗口。
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 70)); });
+    expect(previousUnit()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+
+    await waitFor(() => expect(document.querySelector('.page-layer-leaving')).toBeInTheDocument());
+    const snapshot = document.querySelector('.page-layer-leaving')!;
+    // 快照里不能留下会重新升级的自定义元素，读数以静态文本保留。
+    expect(snapshot.querySelector('number-flow-react')).not.toBeInTheDocument();
+    expect(snapshot.querySelector('.shared-control-metric-value')).toBeInTheDocument();
+    expect(snapshot.querySelector('.metric-unit-line.is-previous')).not.toBeInTheDocument();
+    expect(snapshot.querySelector('.metric-unit')).toHaveAttribute('data-rolling', 'false');
+    expect(snapshot.textContent).toContain('1000');
+    expect(snapshot.textContent).toContain('Hz');
   });
 });

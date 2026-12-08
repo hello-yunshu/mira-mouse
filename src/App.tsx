@@ -24,6 +24,7 @@ import {
   WaveSine,
   X,
 } from '@phosphor-icons/react';
+import NumberFlow, { useIsSupported } from '@number-flow/react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { MOCK_DEVICE, MOCK_DEVICE_ENTRIES } from './mock';
@@ -377,293 +378,235 @@ function PersistentPageTitle({ view, title }: { view: TitledView; title: string 
   );
 }
 
-type MetricFlipValue = {
-  contextKey: string;
+type MetricDisplayValue = {
+  deviceKey: string;
   text: string;
   unit: string;
   variant: SharedControlMetric['variant'];
 };
 
-type MetricDigitFlip = {
-  targetText: string;
-  targetLength: number;
-  duration: number;
-  slots: Array<{
-    position: number;
-    frames: Array<{
-      character: string;
-      delay: number;
-      kind: 'static' | 'initial' | 'cycle' | 'final';
-      terminal?: boolean;
-    }>;
-  }>;
-};
+/** 只有纯整数读数才交给 NumberFlow 滚动。`—`、未上报等占位文本保持普通文本，
+ *  绝不解析成 0、NaN 或上一台设备的数值。 */
+function metricNumericValue(text: string): number | undefined {
+  return /^\d+$/.test(text) ? Number(text) : undefined;
+}
 
-const METRIC_DIGIT_STAGGER = 42;
-const METRIC_DIGIT_STEP = 52;
-const METRIC_DIGIT_FINAL_DURATION = 92;
+// DPI 与回报率都是整数读数，关闭千分位分组以保持原有 `1600` 的写法。
+const METRIC_NUMBER_FORMAT = { useGrouping: false } as const;
 
-function metricDigitFlip(fromText: string, targetText: string, force = false): MetricDigitFlip | undefined {
-  if (!/^\d+$/.test(fromText) || !/^\d+$/.test(targetText)) return undefined;
+// 单位滚动的时长：略短于数字的滚动，读起来是"数字先动、单位跟着翻完"，
+// 而不是两个一模一样的机械同步。
+const METRIC_UNIT_ROLL_MS = 360;
 
-  const slotCount = Math.max(fromText.length, targetText.length);
-  const targetLength = targetText.length;
-  const leadingSlots = slotCount - targetLength;
-  const fromDigits = fromText.padStart(slotCount, ' ');
-  const targetDigits = targetText.padStart(slotCount, ' ');
-  const slots: MetricDigitFlip['slots'] = Array.from({ length: slotCount }, (_, index) => {
-    const fromCharacter = fromDigits[index];
-    const targetCharacter = targetDigits[index];
-    const baseDelay = index * METRIC_DIGIT_STAGGER;
+// 数字自身的滚动（字符位移）与宽度补偿时长。
+// NumberFlow 默认 900ms、曲线前段极陡，最后 10% 要爬 500ms，收尾拖沓；统一成
+// 600ms + Mira 的几何曲线（cubic-bezier(.32,.72,0,1)）后节奏更快收得住，也不
+// 至于像 340ms 那样偏急。`spinTiming` 未单独指定时 NumberFlow 会回落到这里，
+// 所以字符滚动与宽度补偿天然同一条时间线。
+// 单位位移补偿（styles.css 的 metric-unit-shift）必须用同一组时长/曲线。
+const METRIC_ROLL_TIMING = { duration: 600, easing: 'cubic-bezier(.32, .72, 0, 1)' } as const;
 
-    if (fromCharacter === targetCharacter && !force) {
-      return {
-        position: index - leadingSlots,
-        frames: [{ character: targetCharacter, delay: baseDelay, kind: 'static' }],
-      };
-    }
-
-    let intermediateCharacters: string[];
-    if (fromCharacter === targetCharacter) {
-      intermediateCharacters = [];
-    } else if (fromCharacter === ' ') {
-      const targetDigit = Number(targetCharacter);
-      intermediateCharacters = Array.from({ length: targetDigit }, (_, step) => String(step));
-    } else if (targetCharacter === ' ') {
-      const fromDigit = Number(fromCharacter);
-      intermediateCharacters = Array.from({ length: fromDigit }, (_, step) => String(fromDigit - step - 1));
-    } else {
-      const fromDigit = Number(fromCharacter);
-      const targetDigit = Number(targetCharacter);
-      const direction = targetDigit > fromDigit ? 1 : -1;
-      intermediateCharacters = Array.from(
-        { length: Math.max(0, Math.abs(targetDigit - fromDigit) - 1) },
-        (_, step) => String(fromDigit + direction * (step + 1)),
-      );
-    }
-
-    return {
-      position: index - leadingSlots,
-      frames: [
-        { character: fromCharacter, delay: baseDelay, kind: 'initial' },
-        ...intermediateCharacters.map((character, frameIndex) => ({
-          character,
-          delay: baseDelay + (frameIndex + 1) * METRIC_DIGIT_STEP,
-          kind: 'cycle' as const,
-        })),
-        {
-          character: targetCharacter,
-          delay: baseDelay + (intermediateCharacters.length + 1) * METRIC_DIGIT_STEP,
-          kind: 'final' as const,
-        },
-      ],
-    };
-  });
-
-  let terminalFrame: MetricDigitFlip['slots'][number]['frames'][number] | undefined;
-  for (const slot of slots) {
-    const finalFrame = slot.frames.find((frame) => frame.kind === 'final');
-    if (finalFrame && (!terminalFrame || finalFrame.delay >= terminalFrame.delay)) {
-      terminalFrame = finalFrame;
-    }
+/** NumberFlow 只负责字符本身的连续滚动、位数增减与边缘遮罩；位置、尺寸与整体
+ *  居中仍由 Mira 的共享数字层负责，两层不对同一段位移重复补偿。
+ *  运行环境缺少数值滚动所需的 Web API（WAAPI linear()、CSS.registerProperty 等）
+ *  时退化为同样式下的静态文本：读数必须始终正确可见，不允许出现空白。 */
+function MetricQuantity({ text, motionSupported }: { text: string; motionSupported: boolean }) {
+  const numeric = metricNumericValue(text);
+  if (numeric === undefined || !motionSupported) {
+    return <span className="metric-quantity-static">{text}</span>;
   }
-  if (terminalFrame) terminalFrame.terminal = true;
-
-  return {
-    targetText,
-    targetLength,
-    duration: (terminalFrame?.delay ?? 0) + METRIC_DIGIT_FINAL_DURATION,
-    slots,
-  };
+  return (
+    <NumberFlow
+      className="metric-quantity"
+      value={numeric}
+      locales="en-US"
+      format={METRIC_NUMBER_FORMAT}
+      // 字符滚动与宽度补偿共用一条时间线（NumberFlow 的 spinTiming 会回落到
+      // transformTiming）。不指定就吃默认的 900ms，宽度靠 scaleX 补、单位却挂在
+      // 布局宽度上——两条时间线不一致，位数一变单位就先跳到位、收尾还要再爬一段。
+      transformTiming={METRIC_ROLL_TIMING}
+      data-metric-digits={text}
+    />
+  );
 }
 
-function metricDigitFlipDuration(fromText: string, targetText: string, force = false): number | undefined {
-  return metricDigitFlip(fromText, targetText, force)?.duration;
+/** 单位跟着数字一起翻。
+ *  窗口只有一行高：旧单位向上滚出、新单位自下滚入，与数字同一曲线同时长。
+ *  只做淡入淡出会把单位读成"换了张标签"，跟着滚才像是同一个读数在变。
+ *  窗口宽度取长边（DPI 比 Hz 宽），标签本身绝对定位在数字右侧，宽度变化不会
+ *  反过来推动数字。 */
+function MetricUnit({ unit }: { unit: string }) {
+  const [shown, setShown] = useState(unit);
+  const [previous, setPrevious] = useState<string>();
+  const shownRef = useRef(unit);
+  const timerRef = useRef(0);
+
+  useEffect(() => {
+    const before = shownRef.current;
+    if (before === unit) return;
+    shownRef.current = unit;
+    setPrevious(before || undefined);
+    setShown(unit);
+    // 滚完就把上一行摘掉，窗口里只留当前单位；卸载时同样要清，避免残留定时器。
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setPrevious(undefined), METRIC_UNIT_ROLL_MS + 80);
+  }, [unit]);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  if (!shown && !previous) return null;
+
+  return (
+    <em className="metric-unit" data-rolling={previous ? 'true' : 'false'}>
+      <span className="metric-unit-track">
+        {previous && <span className="metric-unit-line is-previous">{previous}</span>}
+        {shown && <span className="metric-unit-line is-current">{shown}</span>}
+      </span>
+    </em>
+  );
 }
 
+/** 一块画面、一个 NumberFlow 实例：DPI 与回报率共用同一个数字。
+ *  同上下文换值直接更新；跨上下文（换模式）时只改同一实例的 value 与单位，
+ *  NumberFlow 会从当前视觉状态滚过去，单位窗口同步翻动——不做两个画面互相替换。
+ *  换设备才重建实例：不能把上一台鼠标的读数滚到新设备上。 */
 function MorphingMetricValue({
   active,
-  contextKey,
+  deviceKey,
   text,
   unit,
   variant,
-  duration = 320,
   contextTransitionDelay = 50,
-}: MetricFlipValue & { active: boolean; duration?: number; contextTransitionDelay?: number }) {
-  const [currentValue, setCurrentValue] = useState<MetricFlipValue>(() => ({
-    contextKey,
-    text,
-    unit,
-    variant,
-  }));
-  const [nextValue, setNextValue] = useState<MetricFlipValue>();
-  const [transitioning, setTransitioning] = useState(false);
-  const currentValueRef = useRef(currentValue);
-  const transitionIdRef = useRef(0);
+}: MetricDisplayValue & { active: boolean; contextTransitionDelay?: number }) {
+  const [shown, setShown] = useState<MetricDisplayValue>(() => ({ deviceKey, text, unit, variant }));
+  const shownRef = useRef(shown);
 
   useEffect(() => {
-    const transitionId = transitionIdRef.current + 1;
-    transitionIdRef.current = transitionId;
-    let prepareFrame = 0;
-    let transitionFrame = 0;
-    let commitFrame = 0;
-    let delayTimeout = 0;
-    let fallbackTimeout = 0;
-    let resetFrame = 0;
-    const displayedValue = currentValueRef.current;
-    const incomingValue = {
-      contextKey,
-      text,
-      unit,
-      variant,
-    };
-    const alreadyCurrent = text === displayedValue.text
-      && unit === displayedValue.unit
-      && variant === displayedValue.variant
-      && contextKey === displayedValue.contextKey;
-
-    // Every prop change cancels the previous animation. Clear any abandoned next
-    // face even when the user switches back to the currently displayed metric.
-    // Otherwise a fast DPI -> polling -> DPI sequence can leave a stale face and
-    // the following polling selection still renders the DPI value.
-    if (!active || alreadyCurrent) {
-      resetFrame = window.requestAnimationFrame(() => {
-        setNextValue(undefined);
-        setTransitioning(false);
-      });
-      return () => window.cancelAnimationFrame(resetFrame);
-    }
-
-    const contextChanged = contextKey !== displayedValue.contextKey;
-    const transitionDuration = metricDigitFlipDuration(
-      displayedValue.text,
-      incomingValue.text,
-      contextChanged,
-    ) ?? duration;
-    const prepareTransition = () => {
-      prepareFrame = window.requestAnimationFrame(() => {
-        setNextValue(incomingValue);
-        setTransitioning(false);
-        transitionFrame = window.requestAnimationFrame(() => {
-          setTransitioning(true);
-          fallbackTimeout = window.setTimeout(() => {
-            if (transitionIdRef.current !== transitionId) return;
-            commitFrame = window.requestAnimationFrame(() => {
-              if (transitionIdRef.current !== transitionId) return;
-              currentValueRef.current = incomingValue;
-              setCurrentValue(incomingValue);
-              setNextValue(undefined);
-              setTransitioning(false);
-            });
-          }, transitionDuration + 80);
-        });
-      });
+    if (!active) return undefined;
+    const current = shownRef.current;
+    const apply = (next: MetricDisplayValue) => {
+      shownRef.current = next;
+      setShown(next);
     };
 
-    // DPI 与回报率共用同一个数字层。切换上下文时让数字翻牌与几何变形
-    // （缩放）重叠。缩放使用 cubic-bezier(.32, .72, 0, 1) 缓动曲线，该曲线
-    // 极其激进：24.5% 时间（83ms）即完成 77% 视觉进度。50ms 对应视觉约
-    // 60%，翻牌在缩放早期就启动，与缩放剩余的大部分时段并行，入场自然
-    // 融入缩放过程，避免"等缩放完全结束才开始翻牌"的串行感知。
-    if (contextChanged) {
-      delayTimeout = window.setTimeout(prepareTransition, contextTransitionDelay);
-    } else {
-      prepareTransition();
+    // 换设备：直接落到新读数（实例由 key 重建），不做跨设备滚动。
+    if (current.deviceKey !== deviceKey) {
+      apply({ deviceKey, text, unit, variant });
+      return undefined;
     }
+
+    // 同一台设备换上下文：等几何形变起势后再切字号，让"字号变小"藏在层尺寸
+    // 收缩里；数字本身仍由同一个实例滚过去，所以延后的是字号，不是内容。
+    if (current.variant !== variant) {
+      let cancelled = false;
+      const timer = window.setTimeout(() => {
+        if (cancelled) return;
+        apply({ deviceKey, text, unit, variant });
+      }, contextTransitionDelay);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
+    }
+
+    if (current.text !== text || current.unit !== unit) {
+      apply({ ...current, text, unit });
+    }
+    return undefined;
+  }, [active, contextTransitionDelay, deviceKey, text, unit, variant]);
+
+  // 位数变化时，NumberFlow 的布局宽度是瞬变的，画出来的宽度才是动画的；单位挂在
+  // 布局宽度上，于是会先跳到新位置。这里量出单位自己挪了多少，反向补偿成一个等长
+  // 等曲线的位移，让它从旧位置滑到新位置，与数字变宽/变窄同拍。
+  // 量的必须是"看得见的位置"：offsetLeft 只是相对 face 的布局坐标，而 face 自身
+  // 在层里的水平位置也会在同一次提交里变（换上下文时数字盒变宽，居中盒左右各移
+  // 一半）。只看 offsetLeft 会把两段位移里的另一半漏掉或补多一倍——实测换读数时
+  // 单位会先瞬移 11px 再滑回来。所以下面直接用 rect 减去正在跑的补偿位移，得到
+  // "去掉补偿后的真实位置"，再和上一帧的真实位置相减。
+  const faceRef = useRef<HTMLSpanElement>(null);
+  const unitXRef = useRef<number | null>(null);
+  const trackerRef = useRef(0);
+  const deviceRef = useRef(shown.deviceKey);
+  const motionSupported = useIsSupported();
+
+  useLayoutEffect(() => {
+    // 数字是静态文本时布局宽度一步到位、没有任何宽度动画（降级运行时）。这时再补
+    // 位移就是"数字已经定住、单位自己飘 600ms"，比不补更假，直接跳过。
+    if (!motionSupported) return undefined;
+    const unit = faceRef.current?.querySelector<HTMLElement>('.metric-unit');
+    if (!unit) return undefined;
+
+    // 补偿动画跑在 transform 上。同一个读数里读一次，同时拿到
+    // 布局落点（rect 减掉 transform）与还没跑完的位移余量。
+    const readTransform = () => {
+      const m = getComputedStyle(unit).transform;
+      return m && m !== 'none' ? Number.parseFloat(m.slice(m.indexOf('(') + 1, -1).split(',')[4]) || 0 : 0;
+    };
+    const leftover = readTransform();
+    const x = unit.getBoundingClientRect().x - leftover;
+    const before = unitXRef.current;
+    unitXRef.current = x;
+
+    // 换设备时画面是新建的，重新取基准，不补一次横跨两台鼠标的位移。
+    const deviceChanged = deviceRef.current !== shown.deviceKey;
+    deviceRef.current = shown.deviceKey;
+
+    if (!deviceChanged && before !== null) {
+      // 连续换档时上一段补偿可能还没跑完：新动画必须从"当前画到的位置"起步，
+      // 否则把没跑完的余量丢掉，单位会在这一帧硬跳（实测 130ms 连点时会跳 4~11px）。
+      const start = leftover - (x - before);
+      if (Math.abs(start) >= 0.5) {
+        unit.style.setProperty('--metric-unit-shift', `${start}px`);
+        unit.classList.remove('is-shifting');
+        // 读一次布局，强制重启动画：连续换档时每一段都从新的偏移起步。
+        void unit.offsetWidth;
+        unit.classList.add('is-shifting');
+      }
+    }
+
+    // 收尾摘掉 transform：留着 `translateX(0)` 会让单位长期挂在一个合成层上，
+    // 文字的抗锯齿和静止时不一致，也会把补偿状态漏进页面退场快照。
+    const settleShift = (event: AnimationEvent) => {
+      if (event.target !== unit || event.animationName !== 'metric-unit-shift') return;
+      unit.classList.remove('is-shifting');
+      unit.style.removeProperty('--metric-unit-shift');
+    };
+    unit.addEventListener('animationend', settleShift);
+
+    // 基准必须跟着动画落到终值：位移、字号、层几何三者都在跑，只有一帧一帧地
+    // 跟到收势，下一次变化的"上一帧位置"才是真的上一帧。窗口按数字滚动的时长留余量。
+    window.cancelAnimationFrame(trackerRef.current);
+    const until = performance.now() + METRIC_ROLL_TIMING.duration + 120;
+    const tick = () => {
+      unitXRef.current = unit.getBoundingClientRect().x - readTransform();
+      if (performance.now() < until) trackerRef.current = window.requestAnimationFrame(tick);
+    };
+    trackerRef.current = window.requestAnimationFrame(tick);
 
     return () => {
-      window.cancelAnimationFrame(prepareFrame);
-      window.cancelAnimationFrame(transitionFrame);
-      window.cancelAnimationFrame(commitFrame);
-      window.cancelAnimationFrame(resetFrame);
-      window.clearTimeout(delayTimeout);
-      window.clearTimeout(fallbackTimeout);
+      unit.removeEventListener('animationend', settleShift);
+      window.cancelAnimationFrame(trackerRef.current);
     };
-  }, [active, contextKey, contextTransitionDelay, duration, text, unit, variant]);
+  }, [motionSupported, shown.deviceKey, shown.text, shown.variant]);
 
-  const commitNextValue = () => {
-    if (!nextValue) return;
-    transitionIdRef.current += 1;
-    currentValueRef.current = nextValue;
-    setCurrentValue(nextValue);
-    setNextValue(undefined);
-    setTransitioning(false);
-  };
-
-  const finishFlipTransition = (event: React.TransitionEvent<HTMLSpanElement>) => {
-    if (
-      event.target !== event.currentTarget
-      || event.propertyName !== 'opacity'
-    ) return;
-
-    commitNextValue();
-  };
-
-  const finishDigitFlip = (event: React.AnimationEvent<HTMLSpanElement>) => {
-    const target = event.target as HTMLElement;
-    if (
-      target.dataset.flipLast !== 'true'
-    ) return;
-
-    commitNextValue();
-  };
-
-  const renderFace = (value: MetricFlipValue, className: string) => {
-    const digitFlip = className === 'is-next'
-      ? metricDigitFlip(
-          currentValue.text,
-          value.text,
-          currentValue.contextKey !== value.contextKey,
-        )
-      : undefined;
-    return (
-      <span
-        key={`${value.contextKey}\u0000${value.variant}\u0000${value.text}\u0000${value.unit}`}
-        className={`shared-control-metric-face ${className}`}
-        data-variant={value.variant}
-        onTransitionEnd={className === 'is-next' && !digitFlip ? finishFlipTransition : undefined}
-      >
-        <strong className="shared-control-metric-text">
-          {digitFlip ? (
-            <span
-              className="metric-flip-digits"
-              style={{ '--metric-target-digits': digitFlip.targetLength } as React.CSSProperties}
-            >
-              <span className="metric-flip-sizer" aria-hidden="true">{digitFlip.targetText}</span>
-              {digitFlip.slots.map((slot) => (
-                <span
-                  key={slot.position}
-                  className="metric-flip-digit"
-                  style={{ '--metric-digit-position': slot.position } as React.CSSProperties}
-                >
-                  {slot.frames.map((frame, frameIndex) => (
-                    <span
-                      key={`${frame.kind}:${frameIndex}:${frame.character}`}
-                      className={`metric-flip-digit-face is-${frame.kind}`}
-                      data-flip-last={frame.terminal ? 'true' : undefined}
-                      style={{ '--metric-digit-delay': `${frame.delay}ms` } as React.CSSProperties}
-                      onAnimationEnd={frame.terminal ? finishDigitFlip : undefined}
-                      aria-hidden="true"
-                    >{frame.character || '\u00a0'}</span>
-                  ))}
-                </span>
-              ))}
-            </span>
-          ) : value.text}
-        </strong>
-        {value.unit && <em>{value.unit}</em>}
-      </span>
-    );
-  };
+  useEffect(() => () => window.cancelAnimationFrame(trackerRef.current), []);
 
   return (
     <span
-      className={`shared-control-metric-value${transitioning ? ' is-transitioning' : ''}`}
-      data-transition="flip"
-      aria-label={`${(nextValue ?? currentValue).text}${(nextValue ?? currentValue).unit ? ` ${(nextValue ?? currentValue).unit}` : ''}`}
+      className="shared-control-metric-value"
+      aria-label={`${shown.text}${shown.unit ? ` ${shown.unit}` : ''}`}
     >
-      {renderFace(currentValue, 'is-current')}
-      {nextValue && renderFace(nextValue, 'is-next')}
+      <span
+        ref={faceRef}
+        className="shared-control-metric-face"
+        data-variant={shown.variant}
+        key={shown.deviceKey}
+      >
+        <strong className="shared-control-metric-text">
+          <MetricQuantity text={shown.text} motionSupported={motionSupported} />
+        </strong>
+        <MetricUnit unit={shown.unit} />
+      </span>
     </span>
   );
 }
@@ -864,7 +807,10 @@ function auraPhaseOffset(): string {
 }
 
 /** 页面退场层使用静态 HTML 快照。把仍在运动的页头、卡片与 Aura 当前合成帧
- * 写入快照，避免快照层禁用动画后突然跳到关键帧起点或终点。 */
+ * 写入快照，避免快照层禁用动画后突然跳到关键帧起点或终点。
+ * NumberFlow 的滚轮数字在 Shadow DOM 内，clone/innerHTML 序列化拿不到，因此
+ * 换成同样式下的静态文本替身：退场时冻结当前读数，也不会让克隆重新激活
+ * 自定义元素或重放交叉淡化动画。 */
 function pageSnapshotHtml(root: HTMLElement): string {
   const clone = root.cloneNode(true) as HTMLElement;
   const selector = [
@@ -893,6 +839,24 @@ function pageSnapshotHtml(root: HTMLElement): string {
     target.style.filter = frame.filter;
     target.style.borderRadius = frame.borderRadius;
     target.style.willChange = 'auto';
+  });
+
+  // NumberFlow 的数字在 Shadow DOM 里，clone 出来的 innerHTML 不含它们。
+  // 用同字体样式下的静态文本替身冻结当前读数，避免退场首页数字凭空消失。
+  clone.querySelectorAll<HTMLElement>('number-flow-react').forEach((element) => {
+    const replacement = document.createElement('span');
+    replacement.textContent = element.dataset.metricDigits ?? '';
+    element.replaceWith(replacement);
+  });
+  // 快照只保留落定画面：把正在滚动的单位窗口复位成当前单位，并摘掉上一行，
+  // 否则退场克隆插入时会重新播一次滚动，读数先错位再回正。
+  clone.querySelectorAll<HTMLElement>('.metric-unit').forEach((element) => {
+    element.setAttribute('data-rolling', 'false');
+    element.querySelectorAll('.metric-unit-line.is-previous').forEach((line) => line.remove());
+    // 位数补偿同理：位置动画和它的偏移量都会跟着 HTML 一起被克隆，退场页里
+    // 单位会从旧位置再滑一遍。必须一起复位。
+    element.classList.remove('is-shifting');
+    element.style.removeProperty('--metric-unit-shift');
   });
 
   return clone.innerHTML;
@@ -3186,13 +3150,21 @@ function useControlTargetPosition(
   }, [geometryContent, geometryScope, layerRef, stageRef, targetSelector, transitionMode]);
 }
 
+/** 共享数字层的设备键（只有设备身份，不含当前模式）。
+ *  换设备时必须重建数字实例，不能从上一台设备的读数滚过来；同一台设备内
+ *  换模式（DPI ↔ 回报率）要**保持同一个实例**，这样数字是滚过去的，而不是
+ *  换成另一个数字。周期性快照刷新同样不影响这个键。 */
+function controlMetricDeviceKey(device: DeviceState): string {
+  return device.historyIdentity?.group ?? `${device.pluginId ?? ''}\u0000${device.name}`;
+}
+
 function SharedControlMetricLayer({
-  contextKey,
+  deviceKey,
   layerRef,
   metric,
   sync,
 }: {
-  contextKey: string;
+  deviceKey: string;
   layerRef: React.RefObject<HTMLDivElement | null>;
   metric: SharedControlMetric | undefined;
   sync: 'metric' | 'surface';
@@ -3209,7 +3181,7 @@ function SharedControlMetricLayer({
     >
       <MorphingMetricValue
         active={Boolean(metric)}
-        contextKey={contextKey}
+        deviceKey={deviceKey}
         text={metric?.text ?? ''}
         unit={metric?.unit ?? ''}
         variant={metric?.variant ?? 'hertz'}
@@ -4200,7 +4172,7 @@ function Dashboard({
             visible={Boolean(pollingContextTarget)}
           />
           <SharedControlMetricLayer
-            contextKey={activeMode}
+            deviceKey={controlMetricDeviceKey(device)}
             layerRef={sharedMetricLayerRef}
             metric={metricPresentation}
             sync={contextMotionSync}

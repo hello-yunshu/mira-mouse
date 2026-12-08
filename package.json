@@ -27,6 +27,7 @@
     "check:structured": "node scripts/check-structured.mjs && node scripts/check-rill-release-resolver.mjs && node scripts/check-local-ai-release-artifact-policy.mjs && node scripts/check-version-sources.mjs"
   },
   "dependencies": {
+    "@number-flow/react": "^0.6.2",
     "@phosphor-icons/react": "^2.1.10",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
