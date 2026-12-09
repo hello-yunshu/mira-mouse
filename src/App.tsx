@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -394,9 +394,9 @@ function metricNumericValue(text: string): number | undefined {
 // DPI 与回报率都是整数读数，关闭千分位分组以保持原有 `1600` 的写法。
 const METRIC_NUMBER_FORMAT = { useGrouping: false } as const;
 
-// 单位滚动的时长：略短于数字的滚动，读起来是"数字先动、单位跟着翻完"，
-// 而不是两个一模一样的机械同步。
-const METRIC_UNIT_ROLL_MS = 360;
+// 单位窗口每次滚动的位移量，必须与 styles.css 里 .metric-unit-line 的行高严格相等，
+// 否则旧单位退出时会在窗口里留白，或者还没走完就被裁掉。
+const METRIC_UNIT_LINE_PX = 15;
 
 // 数字自身的滚动（字符位移）与宽度补偿时长。
 // NumberFlow 默认 900ms、曲线前段极陡，最后 10% 要爬 500ms，收尾拖沓；统一成
@@ -404,6 +404,8 @@ const METRIC_UNIT_ROLL_MS = 360;
 // 至于像 340ms 那样偏急。`spinTiming` 未单独指定时 NumberFlow 会回落到这里，
 // 所以字符滚动与宽度补偿天然同一条时间线。
 // 单位位移补偿（styles.css 的 metric-unit-shift）必须用同一组时长/曲线。
+// 单位的纵向滚动也吃同一组参数（见 MetricUnit）：数字与单位是同一条时间线，
+// 不能再单独设一套更短更急的节奏。
 const METRIC_ROLL_TIMING = { duration: 600, easing: 'cubic-bezier(.32, .72, 0, 1)' } as const;
 
 /** NumberFlow 只负责字符本身的连续滚动、位数增减与边缘遮罩；位置、尺寸与整体
@@ -430,37 +432,157 @@ function MetricQuantity({ text, motionSupported }: { text: string; motionSupport
   );
 }
 
+type MetricUnitRoll = { dir: 1 | -1; tick: number };
+
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+function subscribeReducedMotion(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const query = window.matchMedia(REDUCED_MOTION_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+/** 单位滚动能不能播：与数字用同一条判断——运行环境不支持数值滚动就降级成静态文本，
+ *  开了"减少动态效果"也不滚（NumberFlow 默认 respectMotionPreference）。测试环境没有
+ *  matchMedia，按"不滚"处理，既不会报错也不会假装动效已经验证过。 */
+function useUnitRollAllowed(): boolean {
+  const supported = useIsSupported();
+  const reduced = useSyncExternalStore(subscribeReducedMotion, prefersReducedMotion, () => false);
+  return supported && !reduced;
+}
+
+/** NumberFlow 的默认 trend 就是 Math.sign(新值 - 旧值)：新值更大时字符向上滚。
+ *  单位必须吃同一个方向，方向依据是"真正进入 NumberFlow 的上一目标和当前目标"，
+ *  不是点击标签时那个还没提交的读数。两个读数相等（数字原地不动）或读不出数值时，
+ *  退回 "DPI→Hz 向上、Hz→DPI 向下" 这对固定互逆方向，保证来回都自然、可逆。 */
+function metricUnitRollDirection(from: MetricDisplayValue, to: MetricDisplayValue): 1 | -1 {
+  const before = metricNumericValue(from.text);
+  const after = metricNumericValue(to.text);
+  if (before !== undefined && after !== undefined && before !== after) {
+    return after > before ? 1 : -1;
+  }
+  return to.unit === 'Hz' ? 1 : -1;
+}
+
 /** 单位跟着数字一起翻。
- *  窗口只有一行高：旧单位向上滚出、新单位自下滚入，与数字同一曲线同时长。
- *  只做淡入淡出会把单位读成"换了张标签"，跟着滚才像是同一个读数在变。
- *  窗口宽度取长边（DPI 比 Hz 宽），标签本身绝对定位在数字右侧，宽度变化不会
- *  反过来推动数字。 */
-function MetricUnit({ unit }: { unit: string }) {
-  const [shown, setShown] = useState(unit);
-  const [previous, setPrevious] = useState<string>();
-  const shownRef = useRef(unit);
+ *  窗口只有一行高：旧单位沿数字滚动的同一方向滚出、新单位从相反侧进来，与数字同一
+ *  曲线、同一时长，读起来才是"同一个读数在变"，而不是换了一张标签。
+ *  两行文字按文字内容做 key，元素身份跟着文字走——快速反向时"回来"的那一行还是原来
+ *  那个节点，不会在两行之间换字；位移从当前画到的位置接续，不跳回第一帧。
+ *  窗口宽度取长边（DPI 比 Hz 宽），标签本身绝对定位在数字右侧，宽度变化不会推动数字。 */
+function MetricUnit({ unit, roll, animate }: { unit: string; roll: MetricUnitRoll | null; animate: boolean }) {
+  // 上一单位只在真实互换时存在，滚完摘掉。props 变了就在渲染期同步派生：等 effect
+  // 再补的话，会先画出一帧"只有新单位"的画面，滚动就成了迟到的第二段。
+  const [tracked, setTracked] = useState(() => ({ current: unit, previous: '' }));
+  if (tracked.current !== unit) setTracked({ current: unit, previous: tracked.current });
+  const currentUnit = tracked.current === unit ? tracked.current : unit;
+  const previousUnit = tracked.current === unit ? tracked.previous : tracked.current;
+  // 单位消失（例如读数变成"未上报"）不滚：窗口直接空掉，不为一行空文字演一遍滚动。
+  const rolling = Boolean(previousUnit && currentUnit);
+  const lines = useMemo(
+    () => (rolling ? [previousUnit, currentUnit] : currentUnit ? [currentUnit] : []),
+    [currentUnit, previousUnit, rolling],
+  );
+
+  const trackRef = useRef<HTMLSpanElement>(null);
+  const linesRef = useRef(new Map<string, HTMLSpanElement>());
+  const animationsRef = useRef<Animation[]>([]);
   const timerRef = useRef(0);
+  // 上一帧窗口里有哪些行。刚挂上来的新单位自然位置就是 0，只有从上一帧就存在的
+  // 那一行才谈得上"从当前位置接续"，否则会把入场位移量错读成 0、两行直接叠在一起。
+  const renderedRef = useRef<string[]>([]);
 
-  useEffect(() => {
-    const before = shownRef.current;
-    if (before === unit) return;
-    shownRef.current = unit;
-    setPrevious(before || undefined);
-    setShown(unit);
-    // 滚完就把上一行摘掉，窗口里只留当前单位；卸载时同样要清，避免残留定时器。
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    const arriving = linesRef.current.get(currentUnit);
+    if (!track || !arriving || !rolling || !roll) return;
+
+    const departing = linesRef.current.get(previousUnit);
+    const continued = renderedRef.current.includes(currentUnit);
+    // 先量"现在画到哪"，再动它：反向时旧动画停在哪，新的一段就从哪接上。
+    const top = track.getBoundingClientRect().top;
+    const offsetOf = (element: HTMLElement) => element.getBoundingClientRect().top - top;
+    const arriveY = continued ? offsetOf(arriving) : 0;
+    const departY = departing ? offsetOf(departing) : 0;
+
     window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setPrevious(undefined), METRIC_UNIT_ROLL_MS + 80);
-  }, [unit]);
+    animationsRef.current.forEach((animation) => animation.cancel());
+    animationsRef.current = [];
+    arriving.style.transform = '';
 
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+    // 反向切换时目标单位往往已经停在"来路"那一侧（例如 1000Hz 还在窗口下方）。
+    // 这时顺着它继续走，两行文字就不会交叉穿过彼此；正常切换沿用数值方向。
+    const reversed = continued && arriveY !== 0 && Math.sign(arriveY) !== roll.dir;
+    const direction: 1 | -1 = reversed ? (roll.dir === 1 ? -1 : 1) : roll.dir;
+    const leaveTo = direction > 0 ? -METRIC_UNIT_LINE_PX : METRIC_UNIT_LINE_PX;
+    const arriveFrom = continued ? arriveY : direction * METRIC_UNIT_LINE_PX;
 
-  if (!shown && !previous) return null;
+    if (animate && typeof arriving.animate === 'function') {
+      const timing: KeyframeAnimationOptions = {
+        duration: METRIC_ROLL_TIMING.duration,
+        easing: METRIC_ROLL_TIMING.easing,
+        fill: 'both',
+      };
+      const arrival = arriving.animate(
+        [{ transform: `translateY(${arriveFrom}px)` }, { transform: 'translateY(0px)' }],
+        timing,
+      );
+      // 收尾摘掉动画：fill:both 留着会让可见文字长期挂在合成层上，抗锯齿与静止时不同。
+      arrival.onfinish = () => arrival.cancel();
+      animationsRef.current.push(arrival);
+      if (departing) {
+        animationsRef.current.push(departing.animate(
+          [{ transform: `translateY(${departY}px)` }, { transform: `translateY(${leaveTo}px)` }],
+          timing,
+        ));
+      }
+    } else if (departing) {
+      // 不支持数字动画 / 开了减少动态效果：旧单位直接挪出窗口，只呈现最新文本。
+      departing.style.transform = `translateY(${leaveTo}px)`;
+    }
+
+    // 摘行时间跟着数字的时长走：留 80ms 余量，动画被中断时也不会提前摘掉还在窗口里的行。
+    timerRef.current = window.setTimeout(() => {
+      setTracked((state) => ({ current: state.current, previous: '' }));
+    }, METRIC_ROLL_TIMING.duration + 80);
+  }, [animate, currentUnit, previousUnit, rolling, roll]);
+
+  // 记下这一帧窗口里实际有哪几行，供下一次滚动判断"这行是刚挂上来的、还是从上一段
+  // 接着滚的"。声明在滚动 effect 之后，保证本轮读到的仍是上一帧的集合。
+  useLayoutEffect(() => {
+    renderedRef.current = lines;
+  }, [lines]);
+
+  useLayoutEffect(() => () => {
+    window.clearTimeout(timerRef.current);
+    animationsRef.current.forEach((animation) => animation.cancel());
+    animationsRef.current = [];
+  }, []);
+
+  if (!currentUnit && !previousUnit) return null;
 
   return (
-    <em className="metric-unit" data-rolling={previous ? 'true' : 'false'}>
-      <span className="metric-unit-track">
-        {previous && <span className="metric-unit-line is-previous">{previous}</span>}
-        {shown && <span className="metric-unit-line is-current">{shown}</span>}
+    <em className="metric-unit" data-rolling={rolling ? 'true' : 'false'}>
+      <span className="metric-unit-track" ref={trackRef}>
+        {lines.map((line) => (
+          <span
+            key={line}
+            ref={(element) => {
+              if (element) linesRef.current.set(line, element);
+              else linesRef.current.delete(line);
+            }}
+            className={`metric-unit-line${line === currentUnit ? ' is-current' : ' is-previous'}`}
+          >
+            {line}
+          </span>
+        ))}
       </span>
     </em>
   );
@@ -480,11 +602,20 @@ function MorphingMetricValue({
 }: MetricDisplayValue & { active: boolean; contextTransitionDelay?: number }) {
   const [shown, setShown] = useState<MetricDisplayValue>(() => ({ deviceKey, text, unit, variant }));
   const shownRef = useRef(shown);
+  // 单位滚动只在 DPI ↔ Hz 真实互换时发车：方向取自"进入 NumberFlow 的上一目标读数 → 当前目标读数"，
+  // tick 让同一个方向上再来一次时也能重新启动。
+  const [unitRoll, setUnitRoll] = useState<MetricUnitRoll | null>(null);
+  const rollTickRef = useRef(0);
 
   useEffect(() => {
     if (!active) return undefined;
     const current = shownRef.current;
     const apply = (next: MetricDisplayValue) => {
+      const before = shownRef.current;
+      if (before.deviceKey === next.deviceKey && before.unit !== next.unit && before.unit && next.unit) {
+        rollTickRef.current += 1;
+        setUnitRoll({ dir: metricUnitRollDirection(before, next), tick: rollTickRef.current });
+      }
       shownRef.current = next;
       setShown(next);
     };
@@ -528,6 +659,9 @@ function MorphingMetricValue({
   const trackerRef = useRef(0);
   const deviceRef = useRef(shown.deviceKey);
   const motionSupported = useIsSupported();
+  // 数字不能滚时（运行环境不支持或开了减少动态效果）单位也不该自己滚：直接呈现最新
+  // 单位文本，和数字的降级保持在同一条线上。
+  const canAnimate = useUnitRollAllowed();
 
   useLayoutEffect(() => {
     // 数字是静态文本时布局宽度一步到位、没有任何宽度动画（降级运行时）。这时再补
@@ -605,7 +739,7 @@ function MorphingMetricValue({
         <strong className="shared-control-metric-text">
           <MetricQuantity text={shown.text} motionSupported={motionSupported} />
         </strong>
-        <MetricUnit unit={shown.unit} />
+        <MetricUnit unit={shown.unit} roll={unitRoll} animate={canAnimate} />
       </span>
     </span>
   );

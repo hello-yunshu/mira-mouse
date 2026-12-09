@@ -550,10 +550,12 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
 
   /** 假定时器下，单位清理计时器是在 effect 里创建的：如果 effect 在本轮推进结束后
    *  才被冲刷，它的计时器还没被推进过，所以要多推一轮才能真正滚完。
-   *  每轮时长要盖住单位的滚动 + 清理窗口（360ms 滚动 + 80ms 摘除）。 */
+   *  每轮时长要盖住单位的滚动 + 清理窗口（与数字同为 600ms 滚动 + 80ms 摘除），
+   *  跨上下文切换还要先等 50ms 的字号交接，所以推三轮。 */
   async function settle() {
-    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    for (let round = 0; round < 3; round += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    }
   }
 
   async function setDpiViaDialog(from: string, to: string) {
@@ -615,6 +617,53 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     expect(previousUnit()).not.toBeInTheDocument();
     expect(unit()).toHaveAttribute('data-rolling', 'false');
     expect(shownUnit()).toHaveTextContent('Hz');
+  });
+
+  // jsdom 没有 WAAPI，单位走的是"直接挪出窗口"的降级路径；位移的正负号正是方向，
+  // 所以这里能验证方向，但动效本身仍以真实首页为准。
+  it('单位滚动方向跟随读数增减', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    // 1600 → 1000 变小：旧单位 DPI 向下退出，新单位自上方进来。
+    expect(previousUnit()).toHaveTextContent('DPI');
+    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(15px)');
+
+    await settle();
+    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    // 1000 → 1600 变大：旧单位 Hz 向上退出，新单位自下方进来。
+    expect(previousUnit()).toHaveTextContent('Hz');
+    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(-15px)');
+    await settle();
+    expect(shownUnit()).toHaveTextContent('DPI');
+  });
+
+  it('读数相等时单位仍按互逆方向滚动', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+    await setDpiViaDialog('1600', '1000');
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    // 1000 DPI → 1000 Hz：数字原地不动，单位按兜底方向向上换。
+    expect(digits()).toHaveTextContent('1000');
+    expect(shownUnit()).toHaveTextContent('Hz');
+    expect(previousUnit()).toHaveTextContent('DPI');
+    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(-15px)');
+
+    await settle();
+    fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    // 回到 DPI 是反向：旧单位向下退出，与来路互逆。
+    expect(previousUnit()).toHaveTextContent('Hz');
+    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(15px)');
+    await settle();
+    expect(shownUnit()).toHaveTextContent('DPI');
   });
 
   it('交接前快速回切不留上一行单位', async () => {

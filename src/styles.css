@@ -1505,7 +1505,8 @@ body:has(.platform-fallback:not(.web-preview)) {
   display: inline-block;
   vertical-align: baseline;
 }
-/* 单位：一行高的滚动窗口，旧的向上滚出、新的自下滚入，与数字同曲线同时长。
+/* 单位：一行高的滚动窗口，旧单位沿数字的滚动方向退出、新单位从相反侧进来，与数字
+   同曲线同时长（时长/曲线写在 App.tsx 的 METRIC_ROLL_TIMING，位移量是 15px 行高）。
    窗口宽度取最长标签（DPI 比 Hz 宽），标签脱离文档流，宽度变化不会推动数字。
    行高钉成窗口高度，滚动的位移量才与"一行"严格相等。 */
 .shared-control-metric-face > .metric-unit {
@@ -1529,21 +1530,16 @@ body:has(.platform-fallback:not(.web-preview)) {
      会缩到 17.25；若文字居中，字形会在动画结束后再平移到 2.5px 左边，看起来像
      收尾时"跳了一下"。左对齐后窗口只从右边缩，字形左边缘始终贴着数字的 5px 间距。 */
   text-align: left;
-  /* 窗口上下各留一点淡出，和数字自己的滚动遮罩同一比例（约 0.25 行高），
-     否则 13px 的字在硬边上会被切出刀口。 */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 93%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 7%, #000 93%, transparent 100%);
+  /* 窗口上下各留一点淡出。比例对齐 NumberFlow 自己的纵向遮罩（每侧 0.125em，
+     15px 行盒约 1.6px ≈ 9%），单位进出时才有和数字一样的"从雾里来、到雾里去"。 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 91%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 91%, transparent 100%);
 }
-.metric-unit-track { display: block; }
-.metric-unit-line { display: block; height: 15px; line-height: 15px; }
-.metric-unit[data-rolling="true"] .metric-unit-track {
-  /* 360ms：比数字的 600ms 短一档，单位先翻完，数字收尾时不拖着标签一起动。 */
-  animation: metric-unit-roll 360ms cubic-bezier(.2, .6, .25, 1) both;
-}
-@keyframes metric-unit-roll {
-  from { transform: translateY(0); }
-  to { transform: translateY(-15px); }
-}
+/* 两行单位叠在同一个格子里：窗口宽度自然取两行的长边（滚动期间是 DPI 的宽度，
+   摘掉旧行后缩到剩下的那个），行与行的原点完全一致，纵向位移完全由动画给出，
+   不再依赖关在 track 上的 keyframes——那样快速反向时无法从当前位置接续。 */
+.metric-unit-track { display: grid; }
+.metric-unit-line { display: block; grid-area: 1 / 1; height: 15px; line-height: 15px; }
 /* 位数增减时，NumberFlow 的布局宽度瞬变、视觉宽度用 scaleX 走 600ms。单位挂在布局
    宽度上，所以先被瞬移了 delta；这里从 -delta 起滑回 0，时长/曲线与数字的宽度补偿
    完全一致（必须同步改 App.tsx 的 METRIC_ROLL_TIMING），读到的就是"数字一边变宽，
