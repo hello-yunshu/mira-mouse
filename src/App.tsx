@@ -706,6 +706,57 @@ function MorphingMetricValue({
   // 数字不能滚时（运行环境不支持或开了减少动态效果）单位也不该自己滚：直接呈现最新
   // 单位文本，和数字的降级保持在同一条线上。
   const canAnimate = useUnitRollAllowed();
+  const shiftRunRef = useRef(0);
+  const removeShiftSettleRef = useRef<(() => void) | null>(null);
+
+  // 只复位当前单位节点上的水平补偿。普通读数变化不能调用它：连续切换要保留
+  // 正在显示的位移余量。run 编号让被新补偿替代的旧 cancel 事件无法误清新状态。
+  const resetShift = useCallback((unitNode: HTMLElement | null) => {
+    shiftRunRef.current += 1;
+    removeShiftSettleRef.current?.();
+    removeShiftSettleRef.current = null;
+    if (!unitNode) return;
+    unitNode.classList.remove('is-shifting');
+    unitNode.style.removeProperty('--metric-unit-shift');
+  }, []);
+
+  const watchShift = useCallback((unitNode: HTMLElement) => {
+    shiftRunRef.current += 1;
+    const run = shiftRunRef.current;
+    removeShiftSettleRef.current?.();
+    const settle = () => {
+      if (run !== shiftRunRef.current) return;
+      shiftRunRef.current += 1;
+      removeShiftSettleRef.current?.();
+      removeShiftSettleRef.current = null;
+      unitNode.classList.remove('is-shifting');
+      unitNode.style.removeProperty('--metric-unit-shift');
+    };
+    const onFinish = () => settle();
+    const onCancel = () => settle();
+    const animations = typeof unitNode.getAnimations === 'function' ? unitNode.getAnimations() : [];
+    const animation = animations.find((candidate) => (
+      (candidate as Animation & { animationName?: string }).animationName === 'metric-unit-shift'
+    ));
+    if (animation) {
+      animation.onfinish = onFinish;
+      animation.oncancel = onCancel;
+      removeShiftSettleRef.current = () => {
+        if (animation?.onfinish === onFinish) animation.onfinish = null;
+        if (animation?.oncancel === onCancel) animation.oncancel = null;
+      };
+      return;
+    }
+    // 旧环境没有 getAnimations 时只监听自然结束；无法区分新旧动画对象时，
+    // 不把可能迟到的 cancel 当成当前轮结束。静态降级/卸载仍会主动复位。
+    const onAnimationEnd = (event: AnimationEvent) => {
+      if (event.target === unitNode && event.animationName === 'metric-unit-shift') settle();
+    };
+    unitNode.addEventListener('animationend', onAnimationEnd);
+    removeShiftSettleRef.current = () => {
+      unitNode.removeEventListener('animationend', onAnimationEnd);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     // unit-only 切换不改变数字或字号几何，不应重启水平位置跟踪。
@@ -718,13 +769,24 @@ function MorphingMetricValue({
 
     // 隐藏、静态降级和无有效数字时不保留旧坐标，也不启动空闲 rAF。重新显示或
     // 恢复动画能力后，before=null 会直接建立新基准，而不是沿用隐藏前的位置。
-    if (!active || !motionSupported || !canAnimate || metricNumericValue(shown.text) === undefined) {
+    const unit = faceRef.current?.querySelector<HTMLElement>('.metric-unit') ?? null;
+    if (!motionSupported || !canAnimate || metricNumericValue(shown.text) === undefined) {
+      // 减少动态效果、能力降级、静态占位：没有可延续的数字宽度动画，立即回到
+      // 与静态文本一致的无补偿终态；恢复后 before=null，重新建立基准。
+      window.cancelAnimationFrame(trackerRef.current);
+      trackerRef.current = 0;
+      unitXRef.current = null;
+      resetShift(unit);
+      return undefined;
+    }
+    if (!active) {
+      // 普通灯光/摘要模式只隐藏共享层。不能在淡出途中硬清位移；补偿由下方
+      // 独立监听在自然结束或 cancel 时清理，rAF 仍在此停止。
       window.cancelAnimationFrame(trackerRef.current);
       trackerRef.current = 0;
       unitXRef.current = null;
       return undefined;
     }
-    const unit = faceRef.current?.querySelector<HTMLElement>('.metric-unit');
     if (!unit) return undefined;
 
     // 补偿动画跑在 transform 上。同一个读数里读一次，同时拿到
@@ -742,6 +804,7 @@ function MorphingMetricValue({
     const deviceChanged = deviceRef.current !== shown.deviceKey;
     deviceRef.current = shown.deviceKey;
     let compensationStarted = false;
+    if (deviceChanged) resetShift(unit);
 
     if (!deviceChanged && before !== null) {
       // 连续换档时上一段补偿可能还没跑完：新动画必须从"当前画到的位置"起步，
@@ -750,21 +813,17 @@ function MorphingMetricValue({
       if (Math.abs(start) >= 0.5) {
         compensationStarted = true;
         unit.style.setProperty('--metric-unit-shift', `${start}px`);
+        // 先解除旧动画回调，再移除旧 class：重启产生的 cancel 不能清掉新动画。
+        shiftRunRef.current += 1;
+        removeShiftSettleRef.current?.();
+        removeShiftSettleRef.current = null;
         unit.classList.remove('is-shifting');
         // 读一次布局，强制重启动画：连续换档时每一段都从新的偏移起步。
         void unit.offsetWidth;
         unit.classList.add('is-shifting');
+        watchShift(unit);
       }
     }
-
-    // 收尾摘掉 transform：留着 `translateX(0)` 会让单位长期挂在一个合成层上，
-    // 文字的抗锯齿和静止时不一致，也会把补偿状态漏进页面退场快照。
-    const settleShift = (event: AnimationEvent) => {
-      if (event.target !== unit || event.animationName !== 'metric-unit-shift') return;
-      unit.classList.remove('is-shifting');
-      unit.style.removeProperty('--metric-unit-shift');
-    };
-    unit.addEventListener('animationend', settleShift);
 
     // 只有读数/字号真实变化、补偿启动或窗口 resize 后才跟踪。跟踪仍保留完整的
     // 600ms + 120ms 兜底，不因某一帧 delta 为零提前停，以免漏掉后续字号/层几何运动。
@@ -808,14 +867,20 @@ function MorphingMetricValue({
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      unit.removeEventListener('animationend', settleShift);
+      // 不在这里移除水平补偿监听或清理 class：普通换值导致的 effect 重跑必须
+      // 保留当前动画余量。补偿监听由 watchShift/resetShift 按节点和 run 管理。
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibility);
       stopTracking();
     };
-  }, [active, canAnimate, motionSupported, shown.deviceKey, shown.text, shown.variant]);
+  }, [active, canAnimate, motionSupported, resetShift, shown.deviceKey, shown.text, shown.variant, watchShift]);
 
-  useEffect(() => () => window.cancelAnimationFrame(trackerRef.current), []);
+  useEffect(() => () => {
+    window.cancelAnimationFrame(trackerRef.current);
+    shiftRunRef.current += 1;
+    removeShiftSettleRef.current?.();
+    removeShiftSettleRef.current = null;
+  }, []);
 
   return (
     <span

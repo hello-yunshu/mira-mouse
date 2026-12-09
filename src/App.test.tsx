@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { createElement } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { notifyError } from './notify';
 import { announceAttentionRequest, resetAttentionBusForTests } from './attention';
 
-const { invokeMock, currentWindowMock, windowHandlers } = vi.hoisted(() => {
+const { invokeMock, currentWindowMock, windowHandlers, metricMotionMock, numberFlowMock } = vi.hoisted(() => {
   const handlers: {
     focus?: (event: { payload: boolean }) => void;
     resized?: (event: { payload: { width: number; height: number } }) => void;
   } = {};
   return {
     invokeMock: vi.fn(),
+    metricMotionMock: { supported: false, reduced: false },
+    numberFlowMock: { staticForMotionTest: false },
     windowHandlers: handlers,
     currentWindowMock: {
       isVisible: vi.fn(),
@@ -24,6 +27,19 @@ const { invokeMock, currentWindowMock, windowHandlers } = vi.hoisted(() => {
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => currentWindowMock }));
+vi.mock('@number-flow/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@number-flow/react')>();
+  const ActualNumberFlow = actual.default;
+  return {
+    ...actual,
+    default: (props: React.ComponentProps<typeof ActualNumberFlow>) => (
+      numberFlowMock.staticForMotionTest
+        ? createElement('span', { className: 'metric-quantity-static' }, props.value)
+        : createElement(ActualNumberFlow, props)
+    ),
+    useIsSupported: () => metricMotionMock.supported,
+  };
+});
 vi.mock('thinking-orbs', () => ({
   ThinkingOrb: ({ state }: { state: string }) => (
     <span data-testid="thinking-orb" data-state={state} />
@@ -33,6 +49,9 @@ vi.mock('thinking-orbs', () => ({
 const originalUserAgent = navigator.userAgent;
 
 beforeEach(() => {
+  metricMotionMock.supported = false;
+  metricMotionMock.reduced = false;
+  numberFlowMock.staticForMotionTest = false;
   invokeMock.mockRejectedValue(new Error('not mocked'));
   currentWindowMock.isVisible.mockReset().mockResolvedValue(true);
   currentWindowMock.isMinimized.mockReset().mockResolvedValue(false);
@@ -540,6 +559,7 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
   afterEach(() => {
     invokeMock.mockReset();
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   const face = () => document.querySelector<HTMLElement>('.shared-control-metric-face')!;
@@ -561,6 +581,42 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     const dialog = await screen.findByRole('dialog', { name: '编辑第 4 档 DPI' });
     fireEvent.change(within(dialog).getByLabelText('DPI 数值'), { target: { value: to } });
     fireEvent.click(within(dialog).getByRole('button', { name: '应用' }));
+  }
+
+  /** jsdom 不做布局。令 Hz 上下文的单位 x 比 DPI 大 10px；几何差与同一次
+   *  variant 提交绑定，避免初始 rAF 跟踪时序影响补偿启动条件。 */
+  function mockUnitX() {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('metric-unit')) {
+        const x = this.closest('.shared-control-metric-face')?.getAttribute('data-variant') === 'hertz' ? 710 : 700;
+        return { x, y: 340, width: 22, height: 18, top: 340, right: x + 22, bottom: 358, left: x, toJSON: () => ({}) } as DOMRect;
+      }
+      return { x: 0, y: 0, width: 20, height: 18, top: 0, right: 20, bottom: 18, left: 0, toJSON: () => ({}) } as DOMRect;
+    });
+  }
+
+  function mockReducedMotion() {
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    let matches = false;
+    const query = {
+      get matches() { return matches; },
+      addEventListener: (_name: string, listener: (event: MediaQueryListEvent) => void) => listeners.add(listener),
+      removeEventListener: (_name: string, listener: (event: MediaQueryListEvent) => void) => listeners.delete(listener),
+    };
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (queryName: string) => {
+        if (queryName === '(prefers-reduced-motion: reduce)') return query;
+        return { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+      },
+    });
+    return {
+      setMatches(value: boolean) {
+        matches = value;
+        for (const listener of listeners) listener({ matches: value } as MediaQueryListEvent);
+      },
+    };
   }
 
   it('同一物理量内换值复用同一个 NumberFlow 实例', async () => {
@@ -722,6 +778,53 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     expect(shownUnit()).toHaveTextContent('DPI');
     expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
     expect(previousUnit()).not.toBeInTheDocument();
+  });
+
+  it('切到灯光后保留水平动画余量，并由原节点的结束事件可靠清理', async () => {
+    metricMotionMock.supported = true;
+    numberFlowMock.staticForMotionTest = true;
+    mockUnitX();
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+    vi.useFakeTimers();
+
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    expect(unit()).toHaveClass('is-shifting');
+    expect(unit().style.getPropertyValue('--metric-unit-shift')).not.toBe('');
+
+    fireEvent.click(screen.getByRole('tab', { name: '灯光' }));
+    expect(document.querySelector('.shared-control-metric')).toHaveAttribute('data-visible', 'false');
+    // active=false 的 effect cleanup 不提前清位移，避免淡出途中硬跳。
+    expect(unit()).toHaveClass('is-shifting');
+
+    const animationEnd = new Event('animationend', { bubbles: true });
+    Object.defineProperty(animationEnd, 'animationName', { value: 'metric-unit-shift' });
+    fireEvent(unit(), animationEnd);
+    expect(unit()).not.toHaveClass('is-shifting');
+    expect(unit().style.getPropertyValue('--metric-unit-shift')).toBe('');
+  });
+
+  it('动画中开启减少动态效果会立即清除水平补偿，恢复后重建基准', async () => {
+    metricMotionMock.supported = true;
+    numberFlowMock.staticForMotionTest = true;
+    const reduced = mockReducedMotion();
+    mockUnitX();
+    render(<App />);
+    fireEvent.click(screen.getByText('查看演示'));
+    vi.useFakeTimers();
+
+    fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    expect(unit()).toHaveClass('is-shifting');
+
+    await act(async () => { reduced.setMatches(true); });
+    expect(unit()).not.toHaveClass('is-shifting');
+    expect(unit().style.getPropertyValue('--metric-unit-shift')).toBe('');
+
+    await act(async () => { reduced.setMatches(false); });
+    expect(shownUnit()).toHaveTextContent('Hz');
+    expect(unit()).not.toHaveClass('is-shifting');
   });
 
   it('页面退场快照把滚轮数字冻结成静态文本，并复位单位窗口', async () => {
