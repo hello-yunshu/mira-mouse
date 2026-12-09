@@ -1526,20 +1526,26 @@ body:has(.platform-fallback:not(.web-preview)) {
   font-weight: 650;
   line-height: 15px;
   white-space: nowrap;
-  /* 必须左对齐。窗口宽度取两行里的长边（滚 DPI→Hz 时是 22.16），摘掉上一行后
-     会缩到 17.25；若文字居中，字形会在动画结束后再平移到 2.5px 左边，看起来像
-     收尾时"跳了一下"。左对齐后窗口只从右边缩，字形左边缘始终贴着数字的 5px 间距。 */
+  /* 必须左对齐。窗口宽度由两个常驻槽位共同取最长自然宽度（当前字体下 DPI 宽于
+     Hz），滚动结束不再摘行或缩窄；若文字居中，目标字形仍会随窗口宽度变化移动。 */
   text-align: left;
   /* 窗口上下各留一点淡出。比例对齐 NumberFlow 自己的纵向遮罩（每侧 0.125em，
      15px 行盒约 1.6px ≈ 9%），单位进出时才有和数字一样的"从雾里来、到雾里去"。 */
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 91%, transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 91%, transparent 100%);
 }
-/* 两行单位叠在同一个格子里：窗口宽度自然取两行的长边（滚动期间是 DPI 的宽度，
-   摘掉旧行后缩到剩下的那个），行与行的原点完全一致，纵向位移完全由动画给出，
-   不再依赖关在 track 上的 keyframes——那样快速反向时无法从当前位置接续。 */
+/* DPI / Hz 两个槽位常驻并叠在同一个格子里：窗口宽度始终取两者长边，静止和收尾
+   都不发生重新排版。非当前槽位由内联 transform 移到窗口外，不能用 display:none，
+   否则它就无法继续承担稳定宽度。行原点一致，纵向位移由 WAAPI 从当前画面接续。 */
 .metric-unit-track { display: grid; }
-.metric-unit-line { display: block; grid-area: 1 / 1; height: 15px; line-height: 15px; }
+.metric-unit-line {
+  display: block;
+  grid-area: 1 / 1;
+  height: 15px;
+  line-height: 15px;
+  transform: translateY(15px);
+}
+.metric-unit-line.is-current { transform: translateY(0px); }
 /* 位数增减时，NumberFlow 的布局宽度瞬变、视觉宽度用 scaleX 走 600ms。单位挂在布局
    宽度上，所以先被瞬移了 delta；这里从 -delta 起滑回 0，时长/曲线与数字的宽度补偿
    完全一致（必须同步改 App.tsx 的 METRIC_ROLL_TIMING），读到的就是"数字一边变宽，

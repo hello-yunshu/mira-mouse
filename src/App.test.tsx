@@ -548,10 +548,8 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
   const shownUnit = () => document.querySelector<HTMLElement>('.metric-unit-line.is-current')!;
   const previousUnit = () => document.querySelector<HTMLElement>('.metric-unit-line.is-previous');
 
-  /** 假定时器下，单位清理计时器是在 effect 里创建的：如果 effect 在本轮推进结束后
-   *  才被冲刷，它的计时器还没被推进过，所以要多推一轮才能真正滚完。
-   *  每轮时长要盖住单位的滚动 + 清理窗口（与数字同为 600ms 滚动 + 80ms 摘除），
-   *  跨上下文切换还要先等 50ms 的字号交接，所以推三轮。 */
+  /** jsdom 不跑 WAAPI，effect 在降级路径里同步落定；仍推进足够时间，让 NumberFlow
+   *  和跨上下文的 50ms 字号交接完成，避免把动画中的中间 DOM 当成最终状态。 */
   async function settle() {
     for (let round = 0; round < 3; round += 1) {
       await act(async () => { await vi.advanceTimersByTimeAsync(600); });
@@ -606,15 +604,17 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     expect(face()).toBe(faceBefore);
     expect(digits()).toBe(digitsBefore);
     expect(digits()).toHaveTextContent('1000');
-    expect(unit()).toHaveAttribute('data-rolling', 'true');
-    expect(previousUnit()).toHaveTextContent('DPI');
     expect(shownUnit()).toHaveTextContent('Hz');
+    // jsdom 无 WAAPI，会立即落到无动画终态；旧槽位仍保留并移出窗口。
+    expect(unit().querySelector<HTMLElement>('[data-unit="DPI"]')?.style.transform).toBe('translateY(15px)');
     // 始终只有一块画面，不存在"两个数字互相替换"的第二层。
     expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
 
-    // 滚完以后上一行单位被摘掉，窗口里只剩当前单位。
+    // 滚完以后两个槽位仍常驻，旧单位只移出裁剪窗口，不删行、不缩窄窗口。
     await settle();
+    expect(unit().querySelectorAll('.metric-unit-line')).toHaveLength(2);
     expect(previousUnit()).not.toBeInTheDocument();
+    expect(unit().querySelector<HTMLElement>('[data-unit="DPI"]')?.style.transform).toBe('translateY(15px)');
     expect(unit()).toHaveAttribute('data-rolling', 'false');
     expect(shownUnit()).toHaveTextContent('Hz');
   });
@@ -629,15 +629,14 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60); });
     // 1600 → 1000 变小：旧单位 DPI 向下退出，新单位自上方进来。
-    expect(previousUnit()).toHaveTextContent('DPI');
-    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(15px)');
+    // jsdom 无 WAAPI，读取降级路径写在旧槽位上的方向终态。
+    expect(unit().querySelector<HTMLElement>('[data-unit="DPI"]')?.style.transform).toBe('translateY(15px)');
 
     await settle();
     fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60); });
     // 1000 → 1600 变大：旧单位 Hz 向上退出，新单位自下方进来。
-    expect(previousUnit()).toHaveTextContent('Hz');
-    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(-15px)');
+    expect(unit().querySelector<HTMLElement>('[data-unit="Hz"]')?.style.transform).toBe('translateY(-15px)');
     await settle();
     expect(shownUnit()).toHaveTextContent('DPI');
   });
@@ -653,15 +652,13 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     // 1000 DPI → 1000 Hz：数字原地不动，单位按兜底方向向上换。
     expect(digits()).toHaveTextContent('1000');
     expect(shownUnit()).toHaveTextContent('Hz');
-    expect(previousUnit()).toHaveTextContent('DPI');
-    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(-15px)');
+    expect(unit().querySelector<HTMLElement>('[data-unit="DPI"]')?.style.transform).toBe('translateY(-15px)');
 
     await settle();
     fireEvent.click(screen.getByRole('tab', { name: 'DPI' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60); });
     // 回到 DPI 是反向：旧单位向下退出，与来路互逆。
-    expect(previousUnit()).toHaveTextContent('Hz');
-    expect((previousUnit() as HTMLElement).style.transform).toBe('translateY(15px)');
+    expect(unit().querySelector<HTMLElement>('[data-unit="Hz"]')?.style.transform).toBe('translateY(15px)');
     await settle();
     expect(shownUnit()).toHaveTextContent('DPI');
   });
@@ -680,6 +677,7 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     expect(shownUnit()).toHaveTextContent('DPI');
     expect(document.querySelectorAll('.shared-control-metric-face')).toHaveLength(1);
     expect(previousUnit()).not.toBeInTheDocument();
+    expect(unit().querySelectorAll('.metric-unit-line')).toHaveLength(2);
   });
 
   it('交接中切到没有主数字的灯光页：层隐藏但读数保留', async () => {
@@ -731,10 +729,10 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     fireEvent.click(screen.getByText('查看演示'));
     expect(digits()).toBeInTheDocument();
 
-    // 故意在单位翻滚过程中导航：快照必须拿到落定画面而不是半截窗口。
+    // 在单位切换提交后立即导航：快照必须只显示最新目标，而不是半截窗口或双行。
     fireEvent.click(screen.getByRole('tab', { name: '回报率' }));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 70)); });
-    expect(previousUnit()).toBeInTheDocument();
+    expect(shownUnit()).toHaveTextContent('Hz');
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
 
     await waitFor(() => expect(document.querySelector('.page-layer-leaving')).toBeInTheDocument());
@@ -744,6 +742,11 @@ describe('MorphingMetricValue 单实例跨上下文 (P0-B)', () => {
     expect(snapshot.querySelector('.shared-control-metric-value')).toBeInTheDocument();
     expect(snapshot.querySelector('.metric-unit-line.is-previous')).not.toBeInTheDocument();
     expect(snapshot.querySelector('.metric-unit')).toHaveAttribute('data-rolling', 'false');
+    const snapshotCurrent = snapshot.querySelectorAll('.metric-unit-line.is-current');
+    expect(snapshotCurrent).toHaveLength(1);
+    expect(snapshotCurrent[0]).toHaveTextContent('Hz');
+    expect(snapshot.querySelector('.metric-unit [data-unit="DPI"]')).toHaveStyle({ transform: 'translateY(15px)' });
+    expect(snapshot.querySelector('.metric-unit')).toHaveStyle({ transform: 'translateX(0px)' });
     expect(snapshot.textContent).toContain('1000');
     expect(snapshot.textContent).toContain('Hz');
   });

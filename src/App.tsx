@@ -432,7 +432,7 @@ function MetricQuantity({ text, motionSupported }: { text: string; motionSupport
   );
 }
 
-type MetricUnitRoll = { dir: 1 | -1; tick: number };
+type MetricUnitRoll = { deviceKey: string; dir: 1 | -1; tick: number; from: string; to: string };
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
@@ -471,114 +471,147 @@ function metricUnitRollDirection(from: MetricDisplayValue, to: MetricDisplayValu
   return to.unit === 'Hz' ? 1 : -1;
 }
 
-/** 单位跟着数字一起翻。
- *  窗口只有一行高：旧单位沿数字滚动的同一方向滚出、新单位从相反侧进来，与数字同一
- *  曲线、同一时长，读起来才是"同一个读数在变"，而不是换了一张标签。
- *  两行文字按文字内容做 key，元素身份跟着文字走——快速反向时"回来"的那一行还是原来
- *  那个节点，不会在两行之间换字；位移从当前画到的位置接续，不跳回第一帧。
- *  窗口宽度取长边（DPI 比 Hz 宽），标签本身绝对定位在数字右侧，宽度变化不会推动数字。 */
-function MetricUnit({ unit, roll, animate }: { unit: string; roll: MetricUnitRoll | null; animate: boolean }) {
-  // 上一单位只在真实互换时存在，滚完摘掉。props 变了就在渲染期同步派生：等 effect
-  // 再补的话，会先画出一帧"只有新单位"的画面，滚动就成了迟到的第二段。
-  const [tracked, setTracked] = useState(() => ({ current: unit, previous: '' }));
-  if (tracked.current !== unit) setTracked({ current: unit, previous: tracked.current });
-  const currentUnit = tracked.current === unit ? tracked.current : unit;
-  const previousUnit = tracked.current === unit ? tracked.previous : tracked.current;
-  // 单位消失（例如读数变成"未上报"）不滚：窗口直接空掉，不为一行空文字演一遍滚动。
-  const rolling = Boolean(previousUnit && currentUnit);
-  const lines = useMemo(
-    () => (rolling ? [previousUnit, currentUnit] : currentUnit ? [currentUnit] : []),
-    [currentUnit, previousUnit, rolling],
-  );
+const METRIC_UNIT_SLOTS = ['DPI', 'Hz'] as const;
 
+/** 单位跟着数字一起翻。
+ *  DPI / Hz 两个槽位常驻，窗口宽度始终取两者长边；滚完只取消动画并移除滚动状态，
+ *  不删除旧行、不重排窗口。这样收尾时不会再发生宽度、遮罩和文字栅格化交接。
+ *  快速反向时才从上一段动画的实际位置接续；已经落定后的新切换仍遵循数字方向。
+ *  标签本身绝对定位在数字右侧，窗口宽度不会反过来推动数字。 */
+function MetricUnit({ deviceKey, unit, roll, animate }: {
+  deviceKey: string;
+  unit: string;
+  roll: MetricUnitRoll | null;
+  animate: boolean;
+}) {
+  // roll.from/to 与目标 unit 来自同一次读数提交；动画结束时只提交一次 settled
+  // tick，避免后续父级重渲染把旧单位重新标成 rolling。没有收尾定时器或删行提交。
+  const [settledTick, setSettledTick] = useState<number | null>(null);
+  const currentRoll = roll?.deviceKey === deviceKey ? roll : null;
+  const previousUnit = currentRoll?.to === unit && settledTick !== currentRoll.tick
+    ? currentRoll.from
+    : '';
+  const rolling = Boolean(previousUnit && unit && previousUnit !== unit);
+
+  const unitRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLSpanElement>(null);
   const linesRef = useRef(new Map<string, HTMLSpanElement>());
   const animationsRef = useRef<Animation[]>([]);
-  const timerRef = useRef(0);
-  // 上一帧窗口里有哪些行。刚挂上来的新单位自然位置就是 0，只有从上一帧就存在的
-  // 那一行才谈得上"从当前位置接续"，否则会把入场位移量错读成 0、两行直接叠在一起。
-  const renderedRef = useRef<string[]>([]);
+  const generationRef = useRef(0);
+  const runningRef = useRef(false);
 
   useLayoutEffect(() => {
+    const element = unitRef.current;
     const track = trackRef.current;
-    const arriving = linesRef.current.get(currentUnit);
-    if (!track || !arriving || !rolling || !roll) return;
+    const arriving = unit ? linesRef.current.get(unit) : undefined;
+    const departing = previousUnit ? linesRef.current.get(previousUnit) : undefined;
+    const generation = ++generationRef.current;
+    const finishRoll = (tick: number) => setSettledTick(tick);
 
-    const departing = linesRef.current.get(previousUnit);
-    const continued = renderedRef.current.includes(currentUnit);
-    // 先量"现在画到哪"，再动它：反向时旧动画停在哪，新的一段就从哪接上。
+    if (!track || !arriving || !rolling || !currentRoll) {
+      animationsRef.current.forEach((animation) => animation.cancel());
+      animationsRef.current = [];
+      if (arriving && !rolling) arriving.style.transform = 'translateY(0px)';
+      if (element && !rolling) element.dataset.rolling = 'false';
+      runningRef.current = false;
+      return;
+    }
+
+    // 只有上一段动画尚未结束时才读当前画面接续；已落定槽位里的静止隐藏位置
+    // 不能决定下一次方向。测量必须先于 cancel，否则会丢掉 WAAPI 的当前帧。
+    const continued = runningRef.current;
     const top = track.getBoundingClientRect().top;
-    const offsetOf = (element: HTMLElement) => element.getBoundingClientRect().top - top;
+    const offsetOf = (line: HTMLElement) => line.getBoundingClientRect().top - top;
     const arriveY = continued ? offsetOf(arriving) : 0;
     const departY = departing ? offsetOf(departing) : 0;
 
-    window.clearTimeout(timerRef.current);
     animationsRef.current.forEach((animation) => animation.cancel());
     animationsRef.current = [];
-    arriving.style.transform = '';
 
     // 反向切换时目标单位往往已经停在"来路"那一侧（例如 1000Hz 还在窗口下方）。
     // 这时顺着它继续走，两行文字就不会交叉穿过彼此；正常切换沿用数值方向。
-    const reversed = continued && arriveY !== 0 && Math.sign(arriveY) !== roll.dir;
-    const direction: 1 | -1 = reversed ? (roll.dir === 1 ? -1 : 1) : roll.dir;
+    const reversed = continued && arriveY !== 0 && Math.sign(arriveY) !== currentRoll.dir;
+    const direction: 1 | -1 = reversed ? (currentRoll.dir === 1 ? -1 : 1) : currentRoll.dir;
     const leaveTo = direction > 0 ? -METRIC_UNIT_LINE_PX : METRIC_UNIT_LINE_PX;
     const arriveFrom = continued ? arriveY : direction * METRIC_UNIT_LINE_PX;
 
-    if (animate && typeof arriving.animate === 'function') {
-      const timing: KeyframeAnimationOptions = {
-        duration: METRIC_ROLL_TIMING.duration,
-        easing: METRIC_ROLL_TIMING.easing,
-        fill: 'both',
-      };
-      const arrival = arriving.animate(
-        [{ transform: `translateY(${arriveFrom}px)` }, { transform: 'translateY(0px)' }],
-        timing,
-      );
-      // 收尾摘掉动画：fill:both 留着会让可见文字长期挂在合成层上，抗锯齿与静止时不同。
-      arrival.onfinish = () => arrival.cancel();
-      animationsRef.current.push(arrival);
-      if (departing) {
-        animationsRef.current.push(departing.animate(
-          [{ transform: `translateY(${departY}px)` }, { transform: `translateY(${leaveTo}px)` }],
-          timing,
-        ));
-      }
-    } else if (departing) {
-      // 不支持数字动画 / 开了减少动态效果：旧单位直接挪出窗口，只呈现最新文本。
-      departing.style.transform = `translateY(${leaveTo}px)`;
+    const settleWithoutAnimation = () => {
+      arriving.style.transform = 'translateY(0px)';
+      if (departing) departing.style.transform = `translateY(${leaveTo}px)`;
+      if (element) element.dataset.rolling = 'false';
+      departing?.classList.remove('is-previous');
+      runningRef.current = false;
+      finishRoll(currentRoll.tick);
+    };
+
+    if (!animate || typeof arriving.animate !== 'function') {
+      // 不支持数字动画 / 开了减少动态效果：直接呈现最新文本，不创建定时器或 rAF。
+      settleWithoutAnimation();
+      return;
     }
 
-    // 摘行时间跟着数字的时长走：留 80ms 余量，动画被中断时也不会提前摘掉还在窗口里的行。
-    timerRef.current = window.setTimeout(() => {
-      setTracked((state) => ({ current: state.current, previous: '' }));
-    }, METRIC_ROLL_TIMING.duration + 80);
-  }, [animate, currentUnit, previousUnit, rolling, roll]);
+    runningRef.current = true;
+    if (element) element.dataset.rolling = 'true';
+    arriving.classList.add('is-current');
+    departing?.classList.add('is-previous');
 
-  // 记下这一帧窗口里实际有哪几行，供下一次滚动判断"这行是刚挂上来的、还是从上一段
-  // 接着滚的"。声明在滚动 effect 之后，保证本轮读到的仍是上一帧的集合。
-  useLayoutEffect(() => {
-    renderedRef.current = lines;
-  }, [lines]);
+    const timing: KeyframeAnimationOptions = {
+      duration: METRIC_ROLL_TIMING.duration,
+      easing: METRIC_ROLL_TIMING.easing,
+      fill: 'both',
+    };
+    const arrival = arriving.animate(
+      [{ transform: `translateY(${arriveFrom}px)` }, { transform: 'translateY(0px)' }],
+      timing,
+    );
+    const departure = departing?.animate(
+      [{ transform: `translateY(${departY}px)` }, { transform: `translateY(${leaveTo}px)` }],
+      timing,
+    );
+    animationsRef.current = [arrival, departure].filter((animation): animation is Animation => Boolean(animation));
+
+    arrival.onfinish = () => {
+      if (generation !== generationRef.current) return;
+      // 先把相同终点写进基础内联样式，再取消 fill 动画；最后只提交 settled 状态。
+      // 不删除槽位、不改窗口宽度，避免静止前最后一次布局与栅格化交接。
+      arriving.style.transform = 'translateY(0px)';
+      if (departing) departing.style.transform = `translateY(${leaveTo}px)`;
+      animationsRef.current.forEach((animation) => animation.cancel());
+      animationsRef.current = [];
+      if (element) element.dataset.rolling = 'false';
+      departing?.classList.remove('is-previous');
+      runningRef.current = false;
+      finishRoll(currentRoll.tick);
+    };
+  }, [animate, currentRoll, deviceKey, previousUnit, rolling, unit]);
 
   useLayoutEffect(() => () => {
-    window.clearTimeout(timerRef.current);
+    generationRef.current += 1;
     animationsRef.current.forEach((animation) => animation.cancel());
     animationsRef.current = [];
   }, []);
 
-  if (!currentUnit && !previousUnit) return null;
+  const slots = unit || previousUnit
+    ? [...new Set([...METRIC_UNIT_SLOTS, unit, previousUnit].filter(Boolean))]
+    : [];
 
   return (
-    <em className="metric-unit" data-rolling={rolling ? 'true' : 'false'}>
+    <em
+      ref={unitRef}
+      className="metric-unit"
+      data-rolling={rolling ? 'true' : 'false'}
+      data-current-unit={unit}
+    >
       <span className="metric-unit-track" ref={trackRef}>
-        {lines.map((line) => (
+        {slots.map((line) => (
           <span
             key={line}
+            data-unit={line}
             ref={(element) => {
               if (element) linesRef.current.set(line, element);
               else linesRef.current.delete(line);
             }}
-            className={`metric-unit-line${line === currentUnit ? ' is-current' : ' is-previous'}`}
+            className={`metric-unit-line${line === unit ? ' is-current' : ''}${line === previousUnit && rolling ? ' is-previous' : ''}`}
           >
             {line}
           </span>
@@ -612,9 +645,18 @@ function MorphingMetricValue({
     const current = shownRef.current;
     const apply = (next: MetricDisplayValue) => {
       const before = shownRef.current;
-      if (before.deviceKey === next.deviceKey && before.unit !== next.unit && before.unit && next.unit) {
+      if (before.deviceKey !== next.deviceKey || !next.unit) {
+        // 换设备或读数缺失时，旧滚动对不得在单位恢复后重新播放。
+        setUnitRoll(null);
+      } else if (before.unit !== next.unit && before.unit) {
         rollTickRef.current += 1;
-        setUnitRoll({ dir: metricUnitRollDirection(before, next), tick: rollTickRef.current });
+        setUnitRoll({
+          deviceKey: before.deviceKey,
+          dir: metricUnitRollDirection(before, next),
+          tick: rollTickRef.current,
+          from: before.unit,
+          to: next.unit,
+        });
       }
       shownRef.current = next;
       setShown(next);
@@ -657,6 +699,8 @@ function MorphingMetricValue({
   const faceRef = useRef<HTMLSpanElement>(null);
   const unitXRef = useRef<number | null>(null);
   const trackerRef = useRef(0);
+  const previousContentRef = useRef<string | null>(null);
+  const previousActiveRef = useRef(active);
   const deviceRef = useRef(shown.deviceKey);
   const motionSupported = useIsSupported();
   // 数字不能滚时（运行环境不支持或开了减少动态效果）单位也不该自己滚：直接呈现最新
@@ -664,9 +708,22 @@ function MorphingMetricValue({
   const canAnimate = useUnitRollAllowed();
 
   useLayoutEffect(() => {
-    // 数字是静态文本时布局宽度一步到位、没有任何宽度动画（降级运行时）。这时再补
-    // 位移就是"数字已经定住、单位自己飘 600ms"，比不补更假，直接跳过。
-    if (!motionSupported) return undefined;
+    // unit-only 切换不改变数字或字号几何，不应重启水平位置跟踪。
+    const contentKey = `${shown.deviceKey}\0${shown.text}\0${shown.variant}`;
+    const firstContent = previousContentRef.current === null;
+    const reactivated = active && !previousActiveRef.current;
+    const contentChanged = !firstContent && previousContentRef.current !== contentKey;
+    previousContentRef.current = contentKey;
+    previousActiveRef.current = active;
+
+    // 隐藏、静态降级和无有效数字时不保留旧坐标，也不启动空闲 rAF。重新显示或
+    // 恢复动画能力后，before=null 会直接建立新基准，而不是沿用隐藏前的位置。
+    if (!active || !motionSupported || !canAnimate || metricNumericValue(shown.text) === undefined) {
+      window.cancelAnimationFrame(trackerRef.current);
+      trackerRef.current = 0;
+      unitXRef.current = null;
+      return undefined;
+    }
     const unit = faceRef.current?.querySelector<HTMLElement>('.metric-unit');
     if (!unit) return undefined;
 
@@ -684,12 +741,14 @@ function MorphingMetricValue({
     // 换设备时画面是新建的，重新取基准，不补一次横跨两台鼠标的位移。
     const deviceChanged = deviceRef.current !== shown.deviceKey;
     deviceRef.current = shown.deviceKey;
+    let compensationStarted = false;
 
     if (!deviceChanged && before !== null) {
       // 连续换档时上一段补偿可能还没跑完：新动画必须从"当前画到的位置"起步，
       // 否则把没跑完的余量丢掉，单位会在这一帧硬跳（实测 130ms 连点时会跳 4~11px）。
       const start = leftover - (x - before);
       if (Math.abs(start) >= 0.5) {
+        compensationStarted = true;
         unit.style.setProperty('--metric-unit-shift', `${start}px`);
         unit.classList.remove('is-shifting');
         // 读一次布局，强制重启动画：连续换档时每一段都从新的偏移起步。
@@ -707,21 +766,54 @@ function MorphingMetricValue({
     };
     unit.addEventListener('animationend', settleShift);
 
-    // 基准必须跟着动画落到终值：位移、字号、层几何三者都在跑，只有一帧一帧地
-    // 跟到收势，下一次变化的"上一帧位置"才是真的上一帧。窗口按数字滚动的时长留余量。
-    window.cancelAnimationFrame(trackerRef.current);
-    const until = performance.now() + METRIC_ROLL_TIMING.duration + 120;
+    // 只有读数/字号真实变化、补偿启动或窗口 resize 后才跟踪。跟踪仍保留完整的
+    // 600ms + 120ms 兜底，不因某一帧 delta 为零提前停，以免漏掉后续字号/层几何运动。
+    let until = 0;
+    const stopTracking = () => {
+      window.cancelAnimationFrame(trackerRef.current);
+      trackerRef.current = 0;
+    };
     const tick = () => {
+      trackerRef.current = 0;
       unitXRef.current = unit.getBoundingClientRect().x - readTransform();
       if (performance.now() < until) trackerRef.current = window.requestAnimationFrame(tick);
     };
-    trackerRef.current = window.requestAnimationFrame(tick);
+    const ensureFrame = () => {
+      if (!trackerRef.current && !document.hidden && performance.now() < until) {
+        trackerRef.current = window.requestAnimationFrame(tick);
+      }
+    };
+    const startTracking = () => {
+      stopTracking();
+      until = performance.now() + METRIC_ROLL_TIMING.duration + 120;
+      ensureFrame();
+    };
+    if (firstContent || reactivated || deviceChanged || contentChanged || before === null || compensationStarted) {
+      startTracking();
+    }
+
+    const handleResize = () => {
+      // resize 也会改变外层居中几何；重新取完整的有限跟踪窗口，避免只更新一帧。
+      startTracking();
+    };
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopTracking();
+      } else {
+        unitXRef.current = unit.getBoundingClientRect().x - readTransform();
+        ensureFrame();
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       unit.removeEventListener('animationend', settleShift);
-      window.cancelAnimationFrame(trackerRef.current);
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stopTracking();
     };
-  }, [motionSupported, shown.deviceKey, shown.text, shown.variant]);
+  }, [active, canAnimate, motionSupported, shown.deviceKey, shown.text, shown.variant]);
 
   useEffect(() => () => window.cancelAnimationFrame(trackerRef.current), []);
 
@@ -739,7 +831,7 @@ function MorphingMetricValue({
         <strong className="shared-control-metric-text">
           <MetricQuantity text={shown.text} motionSupported={motionSupported} />
         </strong>
-        <MetricUnit unit={shown.unit} roll={unitRoll} animate={canAnimate} />
+        <MetricUnit deviceKey={shown.deviceKey} unit={shown.unit} roll={unitRoll} animate={canAnimate} />
       </span>
     </span>
   );
@@ -982,15 +1074,22 @@ function pageSnapshotHtml(root: HTMLElement): string {
     replacement.textContent = element.dataset.metricDigits ?? '';
     element.replaceWith(replacement);
   });
-  // 快照只保留落定画面：把正在滚动的单位窗口复位成当前单位，并摘掉上一行，
-  // 否则退场克隆插入时会重新播一次滚动，读数先错位再回正。
+  // 快照只保留最新目标单位。DPI / Hz 两个持久槽位都在，不能再用 is-previous
+  // 删除节点；直接把非目标槽位移出固定裁剪窗口并清掉滚动 class，避免双显或重播。
   clone.querySelectorAll<HTMLElement>('.metric-unit').forEach((element) => {
     element.setAttribute('data-rolling', 'false');
-    element.querySelectorAll('.metric-unit-line.is-previous').forEach((line) => line.remove());
+    const target = element.dataset.currentUnit;
+    element.querySelectorAll<HTMLElement>('.metric-unit-line').forEach((line) => {
+      const current = target ? line.textContent === target : line.classList.contains('is-current');
+      line.classList.toggle('is-current', current);
+      line.classList.remove('is-previous');
+      line.style.transform = current ? 'translateY(0px)' : 'translateY(15px)';
+    });
     // 位数补偿同理：位置动画和它的偏移量都会跟着 HTML 一起被克隆，退场页里
-    // 单位会从旧位置再滑一遍。必须一起复位。
+    // 单位会从旧位置再滑一遍。保留稳定的 identity 终态，不重新启动水平动画。
     element.classList.remove('is-shifting');
     element.style.removeProperty('--metric-unit-shift');
+    element.style.transform = 'translateX(0px)';
   });
 
   return clone.innerHTML;
@@ -3243,12 +3342,21 @@ function useControlTargetPosition(
     const shouldDisableGeometryMotion = shouldHideWhileSnapping || shouldSnapContentChange;
     let revealFrame = 0;
 
+    let lastGeometry = '';
     const measure = () => {
       const stageRect = stage.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
-      layer.style.width = `${targetRect.width}px`;
-      layer.style.height = `${targetRect.height}px`;
-      layer.style.transform = `translate3d(${targetRect.left - stageRect.left}px, ${targetRect.top - stageRect.top}px, 0)`;
+      const width = `${targetRect.width}px`;
+      const height = `${targetRect.height}px`;
+      const transform = `translate3d(${targetRect.left - stageRect.left}px, ${targetRect.top - stageRect.top}px, 0)`;
+      const nextGeometry = `${width}\0${height}\0${transform}`;
+      // ResizeObserver 与窗口 resize 会对同一几何重复回调；未变化时不写 style，
+      // 避免无意义的 attribute mutation、样式失效和合成层更新。
+      if (nextGeometry === lastGeometry && layer.dataset.positioned === 'true') return;
+      lastGeometry = nextGeometry;
+      layer.style.width = width;
+      layer.style.height = height;
+      layer.style.transform = transform;
       layer.dataset.positioned = 'true';
     };
 
