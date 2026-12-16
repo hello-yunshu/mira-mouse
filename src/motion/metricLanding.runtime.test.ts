@@ -148,7 +148,11 @@ afterAll(() => {
   } else {
     delete (Element.prototype as unknown as { animate?: unknown }).animate;
   }
-  (Element.prototype as unknown as { getAnimations: unknown }).getAnimations = originalGetAnimations;
+  if (typeof originalGetAnimations === 'function') {
+    (Element.prototype as unknown as { getAnimations: unknown }).getAnimations = originalGetAnimations;
+  } else {
+    delete (Element.prototype as unknown as { getAnimations?: unknown }).getAnimations;
+  }
   vi.unstubAllGlobals();
 });
 
