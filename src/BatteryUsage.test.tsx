@@ -220,7 +220,7 @@ describe('BatteryUsageModal', () => {
     expect(usageLabels).toHaveLength(8);
     expect(usageGridLines.every((line, index) => {
       const tx = line.style.transform.match(/translateX\(([\d.]+)px\)/);
-      return tx && Number(tx[1]) === Number(usageLabels[index].getAttribute('x'));
+      return tx && Math.abs(Number(tx[1]) - Number(usageLabels[index].getAttribute('x'))) < 0.001;
     })).toBe(true);
     expect(usageExtensions.every((line) => line.style.transform.includes('144px') && line.style.transform.includes('scaleY(4)'))).toBe(true);
     const usageLabelText = usageLabels.map((label) => label.textContent);

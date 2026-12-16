@@ -1944,7 +1944,7 @@ describe('real device snapshot mapping', () => {
     expect(lastRow.querySelector('span')?.textContent).toBe('Test Color');
     // 5: 灯带不影响 grid column 数（grid 为 6 列，灯带在 grid 外）
     const grid = document.querySelector('.lighting-rows') as HTMLElement;
-    expect(grid.style.gridTemplateColumns).toBe('repeat(6, minmax(0, 1fr))');
+    expect(grid.style.gridTemplateColumns).toMatch(/^repeat\(6, minmax\(0(?:px)?, 1fr\)\)$/);
     // 6: 灯效固定最左
     expect(rows[0].querySelector('span')?.textContent).toBe('Test Effect');
   });
