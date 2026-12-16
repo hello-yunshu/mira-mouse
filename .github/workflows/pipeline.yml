@@ -126,6 +126,10 @@ jobs:
   rill-release:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
+    env:
+      # App workspace/handler 仍锁定 rill-ml 1.5.6；发布必须使用同一
+      # major.minor 的 runtime，不能盲目跟随 rill-ml 的最新 minor。
+      RILL_VERSION: '1.5.6'
     outputs:
       version: ${{ steps.rill.outputs.version }}
       tag: ${{ steps.rill.outputs.tag }}
@@ -133,9 +137,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - name: Resolve and verify latest signed Rill stable release
+      - name: Resolve and verify signed Rill stable release
         id: rill
-        run: node scripts/resolve-latest-rill-release.mjs
+        run: node scripts/resolve-latest-rill-release.mjs --version "$RILL_VERSION"
 
   model-pack:
     # Release/dispatch builds always need the signed pack. Same-repository PRs
