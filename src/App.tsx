@@ -30,7 +30,11 @@ import {
   bounceKeyframes,
   createMetricLandingController,
   createMetricLandingPlugin,
+  finishAnimation,
+  isBouncePending,
+  metricLandingSupported,
   readVisualScale,
+  shouldBounceUnit,
   unitRollDuration,
   type MetricLandingController,
   type MetricLandingPlan,
@@ -501,11 +505,12 @@ const METRIC_UNIT_SLOTS = ['DPI', 'Hz'] as const;
  *  标签本身绝对定位在数字右侧，窗口宽度不会反过来推动数字。
  *  纵向时长与本轮数字计划同步（见 metricLanding），回弹只作用在新的内部文字视觉层，
  *  不改 .metric-unit 的水平 transform，也不改 .metric-unit-line 的纵向 transform。 */
-function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
+function MetricUnit({ deviceKey, unit, roll, animate, active, tick, landing }: {
   deviceKey: string;
   unit: string;
   roll: MetricUnitRoll | null;
   animate: boolean;
+  active: boolean;
   tick: number;
   landing: MetricLandingController;
 }) {
@@ -526,6 +531,11 @@ function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
   const generationRef = useRef(0);
   const runningRef = useRef(false);
 
+  const finishBounces = useCallback(() => {
+    for (const animation of bounceRef.current.values()) finishAnimation(animation);
+    bounceRef.current.clear();
+  }, []);
+
   useLayoutEffect(() => {
     const element = unitRef.current;
     const track = trackRef.current;
@@ -535,26 +545,19 @@ function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
     const finishRoll = (tick: number) => setSettledTick(tick);
     // 本轮计划由数字适配器在同一个提交里登记；只换单位时 tick 对不上，回落到 600ms。
     const plan = landing.claim(tick);
-    const duration = unitRollDuration(plan);
+    const capability = metricLandingSupported() ? landing.getCapability() : 'unavailable';
+    const duration = unitRollDuration(plan, capability);
+    const allowBounce = shouldBounceUnit(plan, capability);
     let unsubscribe: (() => void) | null = null;
 
-    const finishBounces = () => {
-      for (const animation of bounceRef.current.values()) {
-        try {
-          if (animation.playState !== 'idle') animation.finish();
-        } catch {
-          // 忽略已结束的动画。
-        }
-      }
-      bounceRef.current.clear();
-    };
-
-    if (!track || !arriving || !rolling || !currentRoll) {
+    if (!track || !arriving || !rolling || !currentRoll || !active) {
       animationsRef.current.forEach((animation) => animation.cancel());
       animationsRef.current = [];
-      if (!animate) finishBounces();
+      if (!animate || !active || !arriving || !track) finishBounces();
       if (arriving && !rolling) arriving.style.transform = 'translateY(0px)';
       if (element && !rolling) element.dataset.rolling = 'false';
+      // 切到灯光页/读数缺失时把未完成的滚动落定，回到指标页不会重新滚一遍。
+      if (rolling && currentRoll && (!active || !arriving || !track)) finishRoll(currentRoll.tick);
       runningRef.current = false;
       return;
     }
@@ -614,19 +617,19 @@ function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
     animationsRef.current = [arrival, departure].filter((animation): animation is Animation => Boolean(animation));
 
     // 回弹提前 65ms 开始，持续 280ms；只缩放新单位的内部文字层，外层水平/纵向
-    // transform 保持原样。连点时从当前视觉缩放接续，不硬复位成 1。
+    // transform 保持原样。DPI/Hz 反向切换时，未开始的旧 glyph 回弹直接落定，
+    // 已开始的保留自然收尾；目标 glyph 从当前视觉缩放接续，不硬复位成 1。
     const glyph = arriving.querySelector<HTMLElement>('.metric-unit-glyph');
-    if (glyph && typeof glyph.animate === 'function') {
+    if (allowBounce && glyph && typeof glyph.animate === 'function') {
+      for (const [target, animation] of bounceRef.current) {
+        if (target === glyph || !isBouncePending(animation)) continue;
+        finishAnimation(animation);
+        bounceRef.current.delete(target);
+      }
       const previous = bounceRef.current.get(glyph);
       // 必须先读当前画面再落定旧动画，否则读到的是复位后的 1。
       const from = previous ? readVisualScale(glyph) : 1;
-      if (previous) {
-        try {
-          if (previous.playState !== 'idle') previous.finish();
-        } catch {
-          // 忽略已结束的动画。
-        }
-      }
+      if (previous) finishAnimation(previous);
       const bounce = glyph.animate(bounceKeyframes(from, METRIC_LANDING.unitBounceAmplitude), {
         duration: METRIC_LANDING.bounceDuration,
         delay: Math.max(0, duration - METRIC_LANDING.bounceLead),
@@ -640,20 +643,24 @@ function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
       };
       bounce.onfinish = cleanup;
       bounce.oncancel = cleanup;
+    } else {
+      // 永久不兼容、临时降级或没有内部视觉层：本轮不启动单位回弹。
+      finishBounces();
     }
 
     // 适配器在本轮同步提交后才会确认实际增强是否成功。确认成功时校正为本轮最慢
-    // 数位时长；识别失败（升级契约变化）则连单位一起退回 600ms 并撤掉回弹。
+    // 数位时长；临时降级或确认契约不兼容则连单位一起退回 600ms 并撤掉回弹。
     const applyPlan = (settled: MetricLandingPlan) => {
       if (generation !== generationRef.current) return;
-      const effective = unitRollDuration(settled);
+      const currentCapability = landing.getCapability();
+      const effective = unitRollDuration(settled, currentCapability);
       for (const animation of animationsRef.current) {
         const effect = animation.effect as KeyframeEffect | null;
         if (effect && typeof effect.updateTiming === 'function') {
           effect.updateTiming({ duration: effective });
         }
       }
-      if (settled.degraded) {
+      if (!shouldBounceUnit(settled, currentCapability)) {
         finishBounces();
         return;
       }
@@ -689,21 +696,24 @@ function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
     return () => {
       unsubscribe?.();
     };
-  }, [animate, currentRoll, deviceKey, landing, previousUnit, rolling, tick, unit]);
+  }, [active, animate, currentRoll, deviceKey, finishBounces, landing, previousUnit, rolling, tick, unit]);
 
   useLayoutEffect(() => () => {
     generationRef.current += 1;
     animationsRef.current.forEach((animation) => animation.cancel());
     animationsRef.current = [];
-    for (const animation of bounceRef.current.values()) {
-      try {
-        if (animation.playState !== 'idle') animation.finish();
-      } catch {
-        // 忽略。
-      }
-    }
-    bounceRef.current.clear();
-  }, []);
+    finishBounces();
+  }, [finishBounces]);
+
+  // 应用隐藏时用户看不到动画；落定单位回弹，避免回到前台后残留半段缩放。
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') finishBounces();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [finishBounces]);
 
   const slots = unit || previousUnit
     ? [...new Set([...METRIC_UNIT_SLOTS, unit, previousUnit].filter(Boolean))]
@@ -1025,6 +1035,7 @@ function MorphingMetricValue({
           unit={shown.unit}
           roll={unitRoll}
           animate={canAnimate}
+          active={active}
           tick={updateTick}
           landing={landing}
         />

@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Digit } from 'number-flow/lite';
 import type { Plugin } from 'number-flow/plugins';
 import {
+  METRIC_BOUNCE_FRAMES,
   METRIC_LANDING,
   METRIC_LANDING_CONTRACT,
   METRIC_BOUNCE_POINTS,
+  METRIC_UNIT_BOUNCE_FRAMES,
   bounceKeyframes,
   bouncePointAt,
   createMetricLandingController,
   createMetricLandingPlugin,
+  isBouncePending,
+  shouldBounceUnit,
   spinDurationForDelta,
   unitRollDuration,
   type MetricLandingPlan,
@@ -85,21 +89,25 @@ function makeDigit(options: {
   length?: number;
   animations?: FakeAnimation[];
   targets?: number;
+  exiting?: boolean;
 } = {}) {
   const el = document.createElement('span');
   el.className = 'digit';
+  if (options.exiting) el.setAttribute('inert', '');
   const animations = options.animations ?? [];
   el.getAnimations = () => animations.map(asAnimation);
   const targets: HTMLElement[] = [];
   for (let index = 0; index < (options.targets ?? 10); index += 1) {
     const target = document.createElement('span');
     target.className = 'digit__num';
+    // 与 NumberFlow 一致：只有当前值对应的字符不带 inert。
+    if (index !== 0) target.setAttribute('inert', '');
     el.appendChild(target);
     targets.push(target);
   }
   const flow = { computedTrend: options.trend ?? 0 };
   const digit = { el, length: options.length ?? 10, flow } as unknown as Digit;
-  return { digit, el, animations, targets };
+  return { digit, el, animations, targets, bounceTargets: [targets[0]] };
 }
 
 function fakeFlow() {
@@ -194,8 +202,7 @@ describe('metricLanding 动效参数', () => {
     expect(frames.at(-1)?.scale).toBe(1);
   });
 
-  it('单位滚动没有本轮数字计划时使用 600ms；降级同样回退', () => {
-    expect(unitRollDuration(null)).toBe(600);
+  it('单位滚动按能力状态与计划决定时长和是否回弹', () => {
     const base: MetricLandingPlan = {
       tick: 1,
       round: 1,
@@ -205,9 +212,42 @@ describe('metricLanding 动效参数', () => {
       degraded: false,
       claimed: true,
     };
-    expect(unitRollDuration(base)).toBe(488);
-    expect(unitRollDuration({ ...base, degraded: true })).toBe(600);
-    expect(unitRollDuration({ ...base, changedDigits: 0 })).toBe(600);
+    // 只换单位：能力未知/已确认都可独立回弹，时长沿用 600ms。
+    expect(unitRollDuration(null, 'unknown')).toBe(600);
+    expect(shouldBounceUnit(null, 'unknown')).toBe(true);
+    expect(unitRollDuration(null, 'enhanced')).toBe(600);
+    expect(shouldBounceUnit(null, 'enhanced')).toBe(true);
+    expect(unitRollDuration(base, 'unknown')).toBe(488);
+    expect(shouldBounceUnit(base, 'unknown')).toBe(true);
+    expect(unitRollDuration(base, 'enhanced')).toBe(488);
+    expect(unitRollDuration({ ...base, degraded: true }, 'enhanced')).toBe(600);
+    expect(shouldBounceUnit({ ...base, degraded: true }, 'enhanced')).toBe(false);
+    expect(unitRollDuration({ ...base, changedDigits: 0 }, 'enhanced')).toBe(600);
+    // 永久不兼容：数字与单位统一回退，且不再启动单位回弹。
+    expect(unitRollDuration(base, 'unavailable')).toBe(600);
+    expect(shouldBounceUnit(base, 'unavailable')).toBe(false);
+    expect(shouldBounceUnit(null, 'unavailable')).toBe(false);
+  });
+
+  it('标准回弹关键帧复用，只有中断接续才动态生成', () => {
+    expect(bounceKeyframes(1, 1)).toBe(METRIC_BOUNCE_FRAMES);
+    expect(bounceKeyframes()).toBe(METRIC_BOUNCE_FRAMES);
+    expect(bounceKeyframes(1, METRIC_LANDING.unitBounceAmplitude)).toBe(METRIC_UNIT_BOUNCE_FRAMES);
+    const continued = bounceKeyframes(0.97, 1);
+    expect(continued).not.toBe(METRIC_BOUNCE_FRAMES);
+    expect(continued[0]?.scale).toBeCloseTo(0.97, 8);
+  });
+
+  it('回弹 pending 只由实际 delay 与 currentTime 判断', () => {
+    const effect = (delay: number) => ({
+      getTiming: () => ({ delay }),
+      getKeyframes: () => [],
+      updateTiming: vi.fn(),
+    });
+    const pending = { currentTime: 100, effect: effect(200) } as unknown as Animation;
+    const started = { currentTime: 250, effect: effect(200) } as unknown as Animation;
+    expect(isBouncePending(pending)).toBe(true);
+    expect(isBouncePending(started)).toBe(false);
   });
 });
 
@@ -231,7 +271,7 @@ describe('metricLanding 插件生命周期', () => {
     const controller = createMetricLandingController();
     controller.expect(1);
     const plugin = createMetricLandingPlugin(controller);
-    const { digit, animations, targets } = makeDigit({ trend: -1 });
+    const { digit, animations, bounceTargets } = makeDigit({ trend: -1 });
     plugin.onUpdate({} as never, {} as never, fakeFlow());
     expect(plugin.getDelta(0, 6, digit)).toBeUndefined();
     const scroll = fakeScroll(-6);
@@ -240,7 +280,9 @@ describe('metricLanding 插件生命周期', () => {
 
     expect(scroll.effect.timing.duration).toBe(488);
     expect(scroll.effect.updateTiming).toHaveBeenCalledWith({ duration: 488 });
-    expect(animate).toHaveBeenCalledTimes(targets.length);
+    // 方案 B：只给当前值对应的可见字符创建一个回弹，而不是 10 个 inert 字符。
+    expect(bounceTargets).toHaveLength(1);
+    expect(animate).toHaveBeenCalledTimes(1);
     const [frames, options] = animate.mock.calls[0] as [Keyframe[], KeyframeAnimationOptions];
     expect(frames).toHaveLength(33);
     expect(frames.at(-1)?.scale).toBe(1);
@@ -283,7 +325,12 @@ describe('metricLanding 插件生命周期', () => {
     expect(scroll.effect.timing.duration).toBe(600);
     expect(animate).not.toHaveBeenCalled();
     expect(controller.claim(1)).toMatchObject({ degraded: true, duration: 600 });
+    expect(controller.getCapability()).toBe('unavailable');
     expect(warn).toHaveBeenCalledTimes(1);
+    // 永久不兼容后不再反复识别。
+    controller.expect(2);
+    plugin.onUpdate({} as never, {} as never, fakeFlow());
+    expect(controller.claim(2)).toBeNull();
     plugin.dispose();
   });
 
@@ -384,6 +431,60 @@ describe('metricLanding 插件生命周期', () => {
     expect(animations[0].effect.updateTiming).not.toHaveBeenCalled();
     expect(animate).not.toHaveBeenCalled();
     expect(controller.claim(1)).toBeNull();
+    // Reduced Motion 是临时状态，不写死永久不兼容。
+    expect(controller.getCapability()).toBe('unknown');
+    plugin.dispose();
+  });
+
+  it('即将退出的 inert 数位不参与时长计划、回弹或单位落定', async () => {
+    const controller = createMetricLandingController();
+    controller.expect(1);
+    const plugin = createMetricLandingPlugin(controller);
+    const { digit, animations, el } = makeDigit({ trend: -1, exiting: true });
+    expect(el.hasAttribute('inert')).toBe(true);
+    plugin.onUpdate({} as never, {} as never, fakeFlow());
+    expect(plugin.getDelta(0, 6, digit)).toBeUndefined();
+    const scroll = fakeScroll(-6);
+    animations.push(scroll);
+    await flushMicrotasks();
+
+    // NumberFlow 自己的退出滚动保留，但适配器不缩短、不回弹、不计时。
+    expect(scroll.effect.updateTiming).not.toHaveBeenCalled();
+    expect(animate).not.toHaveBeenCalled();
+    expect(controller.claim(1)).toMatchObject({ changedDigits: 0, duration: 600, degraded: false });
+    plugin.dispose();
+  });
+
+  it('永久不支持独立的 scale 动画时直接标记不可用', () => {
+    vi.stubGlobal('CSS', { supports: vi.fn(() => false) });
+    const controller = createMetricLandingController();
+    controller.expect(1);
+    const plugin = createMetricLandingPlugin(controller);
+    plugin.onUpdate({} as never, {} as never, fakeFlow());
+    expect(controller.getCapability()).toBe('unavailable');
+    expect(controller.claim(1)).toBeNull();
+    expect(animate).not.toHaveBeenCalled();
+    plugin.dispose();
+  });
+
+  it('不再变化数位的未开始回弹会落定，已开始的不被强行复位', async () => {
+    const controller = createMetricLandingController();
+    controller.expect(1);
+    const plugin = createMetricLandingPlugin(controller);
+    const { digit, animations } = makeDigit({ trend: -1 });
+    plugin.onUpdate({} as never, {} as never, fakeFlow());
+    plugin.getDelta(0, 6, digit);
+    animations.push(fakeScroll(-6));
+    await flushMicrotasks();
+    const firstBounce = animate.mock.results[0]?.value as { finish: ReturnType<typeof vi.fn> };
+
+    // 第二轮数值不变：旧回弹仍在 delay 阶段，应当直接落定而不是延迟播放。
+    controller.expect(2);
+    plugin.onUpdate({} as never, {} as never, fakeFlow());
+    plugin.getDelta(4, 4, digit);
+    await flushMicrotasks();
+    expect(firstBounce.finish).toHaveBeenCalled();
+    expect(animate).toHaveBeenCalledTimes(1);
     plugin.dispose();
   });
 
@@ -438,7 +539,7 @@ describe('metricLanding 插件生命周期', () => {
 
     expect(firstBounce.finish).toHaveBeenCalled();
     expect(firstBounce.cancel).not.toHaveBeenCalled();
-    expect(animate).toHaveBeenCalledTimes(2 * 10);
+    expect(animate).toHaveBeenCalledTimes(2);
     plugin.dispose();
   });
 
@@ -461,7 +562,7 @@ describe('NumberFlow 升级契约', () => {
     expect(METRIC_LANDING_CONTRACT.verifiedVersions).toContain(pkg.version);
   });
 
-  it('发行版仍以 --_number-flow-d 与 .digit__num 实现逐位滚动', () => {
+  it('发行版仍以 --_number-flow-d、.digit__num 与 inert 退出标记实现滚动', () => {
     const modules = import.meta.glob('../../node_modules/number-flow/dist/*.mjs', {
       query: '?raw',
       import: 'default',
@@ -469,6 +570,11 @@ describe('NumberFlow 升级契约', () => {
     }) as Record<string, string>;
     const sources = Object.values(modules).join('\n');
     expect(sources).toContain(`"${SCROLL_PROPERTY}"`);
-    expect(sources).toContain(METRIC_LANDING_CONTRACT.bounceLayerSelector);
+    expect(sources).toContain('digit__num');
+    expect(sources).toContain('setAttribute("inert"');
+    // 运行时契约：逐位滚动动画、composite accumulate、is-spinning 与结束清理。
+    expect(sources).toContain('composite: "accumulate"');
+    expect(sources).toContain('is-spinning');
+    expect(sources).toContain('addEventListener("animationsfinish"');
   });
 });

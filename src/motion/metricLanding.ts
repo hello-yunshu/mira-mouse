@@ -16,7 +16,10 @@ export const METRIC_LANDING_CONTRACT = {
   packageName: 'number-flow',
   verifiedVersions: ['0.6.2'],
   scrollProperty: '--_number-flow-d',
-  bounceLayerSelector: '.digit__num',
+  /** 回弹只落在当前值对应的字符上；滚动结束后其余 inert 字符会被 CSS 隐藏。 */
+  bounceLayerSelector: '.digit__num:not([inert])',
+  /** NumberFlow 在 didUpdate 前把待移除的 digit 标记为 inert；不可见字符不参与落定。 */
+  exitingDigitAttribute: 'inert',
 } as const;
 
 /** 动效参数集中管理：原型 spinDuration = min(600, 230 + 43 * |delta|)，
@@ -46,6 +49,13 @@ export type MetricLandingPlan = {
   claimed: boolean;
 };
 
+/** 轻量能力状态：
+ *  unknown     —— 还没有数字轮次可验证，单位可独立回弹；
+ *  enhanced    —— 已确认 NumberFlow 内部契约可用；
+ *  unavailable —— 契约或运行环境永久不支持，数字与单位统一回退原版。
+ *  隐藏页面、Reduced Motion 等临时状态不会改变该状态。 */
+export type MetricLandingCapability = 'unknown' | 'enhanced' | 'unavailable';
+
 export type MetricLandingController = {
   /** 在提交新读数前登记本轮令牌；没赶上数字更新的单位滚动不会误领旧计划。 */
   expect(tick: number): void;
@@ -54,6 +64,9 @@ export type MetricLandingController = {
   claim(tick: number): MetricLandingPlan | null;
   settle(plan: MetricLandingPlan, duration: number, degraded: boolean): void;
   subscribe(listener: (plan: MetricLandingPlan) => void): () => void;
+  getCapability(): MetricLandingCapability;
+  markEnhanced(): void;
+  markUnavailable(): void;
   reset(): void;
 };
 
@@ -67,6 +80,7 @@ export function createMetricLandingController(): MetricLandingController {
   let expectedTick = -1;
   let current: MetricLandingPlan | null = null;
   let round = 0;
+  let capability: MetricLandingCapability = 'unknown';
   const listeners = new Set<(plan: MetricLandingPlan) => void>();
 
   return {
@@ -107,16 +121,32 @@ export function createMetricLandingController(): MetricLandingController {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    getCapability() {
+      return capability;
+    },
+    markEnhanced() {
+      if (capability !== 'unavailable') capability = 'enhanced';
+    },
+    markUnavailable() {
+      capability = 'unavailable';
+    },
     reset() {
       current = null;
     },
   };
 }
 
-/** 单位滚动沿用同一轮计划；没有数字变化（只换单位）或适配器降级时回到原版 600ms。 */
-export function unitRollDuration(plan: MetricLandingPlan | null): number {
+/** 单位滚动沿用同一轮计划；没有数字变化（只换单位）或适配器降级时回到原版 600ms。
+ *  能力未知时仍允许单位独立回弹，只有确认永久不可用时才统一回退。 */
+export function unitRollDuration(plan: MetricLandingPlan | null, capability: MetricLandingCapability): number {
+  if (capability === 'unavailable') return METRIC_LANDING.fallbackDuration;
   if (!plan || plan.degraded || plan.changedDigits === 0) return METRIC_LANDING.fallbackDuration;
   return Math.max(1, plan.duration);
+}
+
+export function shouldBounceUnit(plan: MetricLandingPlan | null, capability: MetricLandingCapability): boolean {
+  if (capability === 'unavailable') return false;
+  return !plan?.degraded;
 }
 
 export function spinDurationForDelta(delta: number): number {
@@ -137,9 +167,7 @@ export const METRIC_BOUNCE_POINTS: readonly number[] = Array.from(
   (_, index) => bouncePointAt(index / (METRIC_LANDING.bounceSteps - 1)),
 ).map((value, index, points) => (index === points.length - 1 ? 1 : value));
 
-/** 中断接续：新回弹从当前视觉缩放起步（first frame = fromScale），随后在 32 帧内
- *  平滑并入标准曲线，终点仍是精确的 1。amplitude 让单位只用数字 50% 的幅度。 */
-export function bounceKeyframes(fromScale = 1, amplitude = 1): Keyframe[] {
+function buildBounceFrames(amplitude: number, fromScale = 1): Keyframe[] {
   const last = METRIC_BOUNCE_POINTS.length - 1;
   return METRIC_BOUNCE_POINTS.map((point, index) => {
     const t = index / last;
@@ -147,6 +175,21 @@ export function bounceKeyframes(fromScale = 1, amplitude = 1): Keyframe[] {
     const continuation = fromScale === 1 ? 0 : (fromScale - 1) * (1 - t) ** 3;
     return { scale: target + continuation, offset: t, easing: 'linear' };
   });
+}
+
+/** 初始 scale 为 1 的两套标准关键帧；只有中断接续才动态生成。 */
+export const METRIC_BOUNCE_FRAMES: readonly Keyframe[] = buildBounceFrames(1);
+export const METRIC_UNIT_BOUNCE_FRAMES: readonly Keyframe[] = buildBounceFrames(METRIC_LANDING.unitBounceAmplitude);
+
+/** 中断接续：新回弹从当前视觉缩放起步（first frame = fromScale），随后在 32 帧内
+ *  平滑并入标准曲线，终点仍是精确的 1。amplitude 让单位只用数字 50% 的幅度。 */
+export function bounceKeyframes(fromScale = 1, amplitude = 1): Keyframe[] {
+  if (fromScale === 1) {
+    return (amplitude === METRIC_LANDING.unitBounceAmplitude
+      ? METRIC_UNIT_BOUNCE_FRAMES
+      : METRIC_BOUNCE_FRAMES) as Keyframe[];
+  }
+  return buildBounceFrames(amplitude, fromScale);
 }
 
 export function readVisualScale(element: Element): number {
@@ -174,10 +217,33 @@ function prefersReducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function landingSupported(): boolean {
+export function metricLandingSupported(): boolean {
   if (typeof Element === 'undefined' || typeof Element.prototype.animate !== 'function') return false;
   if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') return false;
   return CSS.supports('scale', '1');
+}
+
+/** NumberFlow 在 didUpdate 前已把即将退出的 digit 设为 inert；这类数位不参与回弹与单位计划。 */
+function isExitingDigit(digit: Digit): boolean {
+  if ((digit as Digit & { present?: boolean }).present === false) return true;
+  return digit.el.hasAttribute(METRIC_LANDING_CONTRACT.exitingDigitAttribute);
+}
+
+/** 回弹还在 delay 阶段（尚未产生视觉位移）时可直接落定；已经开始的保留自然收尾。 */
+export function isBouncePending(animation: Animation): boolean {
+  const effect = keyframeEffectOf(animation);
+  if (!effect) return true;
+  const delay = Number(effect.getTiming().delay) || 0;
+  const current = animation.currentTime;
+  return current === null || Number(current) <= delay;
+}
+
+export function finishAnimation(animation: Animation): void {
+  try {
+    if (animation.playState !== 'idle') animation.finish();
+  } catch {
+    // 已随节点卸载或已经结束，忽略。
+  }
 }
 
 function animationsOf(element: Element | null | undefined): Animation[] {
@@ -278,31 +344,36 @@ type PreparedDigit = {
 
 class ContractMismatch extends Error {}
 
+type BounceEntry = {
+  animation: Animation;
+  digit: Digit | null;
+};
+
 export function createMetricLandingPlugin(controller: MetricLandingController): MetricLandingPlugin {
   let active = false;
   let media: MediaQueryList | null = null;
   let round: Round | null = null;
   let seq = 0;
   let warned = false;
-  const bounces = new Map<HTMLElement, Animation>();
+  const bounces = new Map<HTMLElement, BounceEntry>();
 
   function finishBounces() {
-    for (const animation of bounces.values()) {
+    for (const entry of bounces.values()) {
       // 回弹动画位于 NumberFlow 的 Shadow DOM 内，会被后续轮次的
       // shadowRoot.getAnimations() 收进 finished Promise 集合。cancel() 会让该
       // Promise 以 AbortError 拒绝，NumberFlow 的 Promise.all 没有 catch，
       // animationsfinish / is-spinning 清理就永远不触发。finish() 让它们正常落地。
-      try {
-        if (animation.playState !== 'idle') animation.finish();
-      } catch {
-        // 动画已随节点卸载，忽略。
-      }
+      finishAnimation(entry.animation);
     }
     bounces.clear();
   }
 
+  function reducedMotion(): boolean {
+    return media ? media.matches : prefersReducedMotion();
+  }
+
   function onMotionPreferenceChange() {
-    if (!prefersReducedMotion()) return;
+    if (!reducedMotion()) return;
     round = null;
     finishBounces();
     controller.reset();
@@ -347,22 +418,17 @@ export function createMetricLandingPlugin(controller: MetricLandingController): 
     );
   }
 
-  function degrade(plan: MetricLandingPlan, error: unknown) {
+  function degrade(plan: MetricLandingPlan, error: unknown, permanent: boolean) {
     finishBounces();
+    if (permanent) controller.markUnavailable();
     controller.settle(plan, METRIC_LANDING.fallbackDuration, true);
-    diagnose(error);
+    if (permanent) diagnose(error);
   }
 
-  function startBounce(target: HTMLElement, delay: number, amplitude: number) {
-    const previous = bounces.get(target);
+  function startBounce(target: HTMLElement, delay: number, amplitude: number, digit: Digit | null) {
+    const previous = bounces.get(target)?.animation;
     const from = previous ? readVisualScale(target) : 1;
-    if (previous) {
-      try {
-        if (previous.playState !== 'idle') previous.finish();
-      } catch {
-        // 忽略已结束的动画。
-      }
-    }
+    if (previous) finishAnimation(previous);
     const animation = target.animate(bounceKeyframes(from, amplitude), {
       duration: METRIC_LANDING.bounceDuration,
       delay,
@@ -371,64 +437,96 @@ export function createMetricLandingPlugin(controller: MetricLandingController): 
       fill: 'backwards',
       easing: 'linear',
     });
-    bounces.set(target, animation);
+    bounces.set(target, { animation, digit });
     const cleanup = () => {
-      if (bounces.get(target) === animation) bounces.delete(target);
+      if (bounces.get(target)?.animation === animation) bounces.delete(target);
     };
     animation.onfinish = cleanup;
     animation.oncancel = cleanup;
     return animation;
   }
 
+  /** 不再变化、已退出或换了目标字符的旧回弹：只落定尚未真正开始的，已经产生
+   *  视觉位移的保留自然收尾，避免硬复位 scale。 */
+  function finishStalePendingBounces(changing: Set<Digit>, activeTargets: Set<HTMLElement>) {
+    for (const [target, entry] of bounces) {
+      if (!target.isConnected) {
+        finishAnimation(entry.animation);
+        bounces.delete(target);
+        continue;
+      }
+      if (entry.digit && changing.has(entry.digit) && activeTargets.has(target)) continue;
+      if (isBouncePending(entry.animation)) {
+        finishAnimation(entry.animation);
+        bounces.delete(target);
+      }
+    }
+  }
+
   function finalize(current: Round, expectedSeq: number) {
     if (!active || round !== current || current.seq !== expectedSeq) return;
     round = null;
     const plan = current.plan;
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+    if (controller.getCapability() === 'unavailable') {
+      finishBounces();
       controller.settle(plan, METRIC_LANDING.fallbackDuration, true);
       return;
     }
-    if (prefersReducedMotion() || !landingSupported()) {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      // 隐藏页面是临时状态，不改变永久能力判定。
       controller.settle(plan, METRIC_LANDING.fallbackDuration, true);
+      return;
+    }
+    if (reducedMotion()) {
+      controller.settle(plan, METRIC_LANDING.fallbackDuration, true);
+      return;
+    }
+    if (!metricLandingSupported()) {
+      degrade(plan, new Error('WAAPI scale is not supported'), true);
       return;
     }
 
     // 先整轮识别并校验，全部通过后才提交修改；任何一步不认识就原样保留。
-    for (const [target, animation] of bounces) {
-      if (target.isConnected) continue;
-      // 位数减少时移除的旧数位不会再进入后续动画集合，顺手落定并回收。
-      try {
-        if (animation.playState !== 'idle') animation.finish();
-      } catch {
-        // 忽略。
-      }
-      bounces.delete(target);
-    }
     const prepared: PreparedDigit[] = [];
     try {
       for (const [digit, state] of current.digits) {
-        const fresh = animationsOf(digit.el).filter((animation) => !state.before.includes(animation));
-        const freshScroll = fresh.filter((animation) => scrollFramesOf(animation) !== null);
+        const fresh: { animation: Animation; frames: Record<string, unknown>[] }[] = [];
+        for (const animation of animationsOf(digit.el)) {
+          if (state.before.includes(animation)) continue;
+          const frames = scrollFramesOf(animation);
+          if (frames) fresh.push({ animation, frames });
+        }
         if (state.delta === 0) {
-          if (freshScroll.length > 0) throw new ContractMismatch('unchanged digit started a scroll animation');
+          if (fresh.length > 0) throw new ContractMismatch('unchanged digit started a scroll animation');
           continue;
         }
-        if (freshScroll.length === 0) throw new ContractMismatch('digit scroll animation missing');
-        for (const animation of freshScroll) {
-          const frames = scrollFramesOf(animation);
-          const distance = frames ? scrollDistanceOf(frames) : null;
+        if (fresh.length === 0) throw new ContractMismatch('digit scroll animation missing');
+        for (const { frames } of fresh) {
+          const distance = scrollDistanceOf(frames);
           if (distance === null || Math.abs(distance - Math.abs(state.delta)) > 0.001) {
             throw new ContractMismatch('digit scroll distance does not match delta');
           }
         }
         const targets = Array.from(digit.el.querySelectorAll<HTMLElement>(METRIC_LANDING_CONTRACT.bounceLayerSelector));
         if (targets.length === 0) throw new ContractMismatch('digit bounce layer missing');
-        prepared.push({ digit, delta: state.delta, remaining: state.remaining, scroll: freshScroll, targets });
+        prepared.push({
+          digit,
+          delta: state.delta,
+          remaining: state.remaining,
+          scroll: fresh.map((item) => item.animation),
+          targets,
+        });
       }
     } catch (error) {
-      degrade(plan, error);
+      degrade(plan, error, true);
       return;
     }
+
+    // 不再变化、已退出或换了目标字符的旧回弹：只落定尚未开始的，已经开始
+    // 的保留自然收尾；再次变化的数位交给 startBounce 从当前 scale 接续。
+    const changing = new Set(prepared.map((item) => item.digit));
+    const activeTargets = new Set(prepared.flatMap((item) => item.targets));
+    finishStalePendingBounces(changing, activeTargets);
 
     const adjusted: { effect: KeyframeEffectLike; duration: number }[] = [];
     const created: Animation[] = [];
@@ -450,7 +548,7 @@ export function createMetricLandingPlugin(controller: MetricLandingController): 
         const landing = Math.max(spinDurationForDelta(item.delta), item.remaining);
         const delay = Math.max(0, landing - METRIC_LANDING.bounceLead);
         for (const target of item.targets) {
-          created.push(startBounce(target, delay, 1));
+          created.push(startBounce(target, delay, 1, item.digit));
         }
       }
     } catch (error) {
@@ -461,25 +559,25 @@ export function createMetricLandingPlugin(controller: MetricLandingController): 
           // 恢复旧时长失败时不再二次修改，整轮回退由 degraded 标记保证。
         }
       }
-      for (const animation of created) {
-        try {
-          if (animation.playState !== 'idle') animation.finish();
-        } catch {
-          // 忽略。
-        }
-      }
-      degrade(plan, error);
+      for (const animation of created) finishAnimation(animation);
+      degrade(plan, error, true);
       return;
     }
 
+    controller.markEnhanced();
     controller.settle(plan, plan.changedDigits > 0 ? plan.duration : METRIC_LANDING.fallbackDuration, false);
   }
 
   return {
     onUpdate(_data, _prev, flow) {
       if (!flow || !flow.isConnected || !flow.computedAnimated) return;
+      if (controller.getCapability() === 'unavailable') return;
       ensureListeners();
-      if (prefersReducedMotion()) return;
+      if (reducedMotion()) return;
+      if (!metricLandingSupported()) {
+        controller.markUnavailable();
+        return;
+      }
       const next: Round = {
         seq: ++seq,
         plan: controller.beginRound(),
@@ -492,9 +590,14 @@ export function createMetricLandingPlugin(controller: MetricLandingController): 
       const current = round;
       if (!current || !digit || !digit.el) return undefined;
       if (current.digits.has(digit)) return undefined;
+      // 即将退出的数位保留 NumberFlow 原有退出动画，但不进入回弹与单位时间计划。
+      if (isExitingDigit(digit)) return undefined;
       const before = animationsOf(digit.el);
-      const beforeScroll = before.filter((animation) => scrollFramesOf(animation) !== null);
-      const remaining = beforeScroll.reduce((max, animation) => Math.max(max, remainingTimeOf(animation)), 0);
+      let remaining = 0;
+      for (const animation of before) {
+        if (!scrollFramesOf(animation)) continue;
+        remaining = Math.max(remaining, remainingTimeOf(animation));
+      }
       const delta = defaultDelta(value, prev, digit);
       current.digits.set(digit, { delta, before, remaining });
       if (delta !== 0) {
