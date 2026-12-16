@@ -3,14 +3,14 @@ import { createPublicKey, verify } from 'node:crypto';
 
 export const RILL_INDEX_PUBLISHER_KEY_ID = 'rillml-examples-2026-002';
 export const RILL_INDEX_PUBLIC_KEY_HEX =
-  'bf16964512fd575fbf35ba8bd4fd2e9a97fd9334b3d2cae6ec2d59d0d366f049';
+  '20ca447b4659b7f7fd8ae1eb3f74f4f6320c51b6c192857d6c54d921186eaf31';
 // 轮换过渡期：同时信任旧发布 key（用于验证尚未切到新 key 的历史 stable index）
 // 与新发布 key。每把 key 只绑定自己的 publisherKeyId，不做跨 key 混用。
 export const RILL_INDEX_TRUSTED_KEYS = Object.freeze({
   'rillml-examples-2026-001':
     '29fd1fc2f22bd7e405aec167ff0a0d8de791f011c415075d4c5f9f64fd93fc2e',
   'rillml-examples-2026-002':
-    'bf16964512fd575fbf35ba8bd4fd2e9a97fd9334b3d2cae6ec2d59d0d366f049',
+    '20ca447b4659b7f7fd8ae1eb3f74f4f6320c51b6c192857d6c54d921186eaf31',
 });
 export const MIRA_INDEX_PUBLISHER_KEY_ID = 'mira-rill-2026-002';
 export const MIRA_INDEX_PUBLIC_KEY_HEX =

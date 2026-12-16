@@ -29,7 +29,7 @@ const RILL_INDEX_TRUSTED_KEYS: &[(&str, &str)] = &[
     ),
     (
         "rillml-examples-2026-002",
-        "bf16964512fd575fbf35ba8bd4fd2e9a97fd9334b3d2cae6ec2d59d0d366f049",
+        "20ca447b4659b7f7fd8ae1eb3f74f4f6320c51b6c192857d6c54d921186eaf31",
     ),
 ];
 
