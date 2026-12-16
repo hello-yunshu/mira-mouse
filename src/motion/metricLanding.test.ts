@@ -262,7 +262,7 @@ describe('metricLanding 插件生命周期', () => {
     await flushMicrotasks();
 
     expect(animate).not.toHaveBeenCalled();
-    expect(targets.length).toBeGreaterThan(0);
+    expect(targets.filter((target) => !target.hasAttribute('inert'))).toHaveLength(1);
     expect(controller.claim(1)?.duration).toBe(600);
     plugin.dispose();
   });
@@ -288,6 +288,28 @@ describe('metricLanding 插件生命周期', () => {
     expect(frames.at(-1)?.scale).toBe(1);
     expect(options).toMatchObject({ duration: 280, delay: 488 - 65, fill: 'backwards', easing: 'linear' });
     expect(controller.claim(1)).toMatchObject({ duration: 488, final: true, degraded: false });
+    plugin.dispose();
+  });
+
+  it('可见目标字符不是恰好一个时整轮降级', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const controller = createMetricLandingController();
+    controller.expect(1);
+    const plugin = createMetricLandingPlugin(controller);
+    const { digit, targets, animations } = makeDigit({ trend: -1 });
+    // 模拟升级后 NumberFlow 暴露两个有效字符：契约不再可信，应统一回退。
+    targets[1]?.removeAttribute('inert');
+    plugin.onUpdate({} as never, {} as never, fakeFlow());
+    plugin.getDelta(0, 6, digit);
+    const scroll = fakeScroll(-6);
+    animations.push(scroll);
+    await flushMicrotasks();
+
+    expect(scroll.effect.updateTiming).not.toHaveBeenCalled();
+    expect(animate).not.toHaveBeenCalled();
+    expect(controller.claim(1)).toMatchObject({ degraded: true, duration: 600 });
+    expect(controller.getCapability()).toBe('unavailable');
+    expect(warn).toHaveBeenCalledTimes(1);
     plugin.dispose();
   });
 

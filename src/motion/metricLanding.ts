@@ -508,7 +508,9 @@ export function createMetricLandingPlugin(controller: MetricLandingController): 
           }
         }
         const targets = Array.from(digit.el.querySelectorAll<HTMLElement>(METRIC_LANDING_CONTRACT.bounceLayerSelector));
-        if (targets.length === 0) throw new ContractMismatch('digit bounce layer missing');
+        if (targets.length !== 1) {
+          throw new ContractMismatch('digit must expose exactly one visible bounce layer');
+        }
         prepared.push({
           digit,
           delta: state.delta,

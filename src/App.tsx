@@ -620,6 +620,8 @@ function MetricUnit({ deviceKey, unit, roll, animate, active, tick, landing }: {
     // transform 保持原样。DPI/Hz 反向切换时，未开始的旧 glyph 回弹直接落定，
     // 已开始的保留自然收尾；目标 glyph 从当前视觉缩放接续，不硬复位成 1。
     const glyph = arriving.querySelector<HTMLElement>('.metric-unit-glyph');
+    let targetBounce: Animation | null = null;
+    let targetBounceContinues = false;
     if (allowBounce && glyph && typeof glyph.animate === 'function') {
       for (const [target, animation] of bounceRef.current) {
         if (target === glyph || !isBouncePending(animation)) continue;
@@ -629,15 +631,20 @@ function MetricUnit({ deviceKey, unit, roll, animate, active, tick, landing }: {
       const previous = bounceRef.current.get(glyph);
       // 必须先读当前画面再落定旧动画，否则读到的是复位后的 1。
       const from = previous ? readVisualScale(glyph) : 1;
+      // 旧回弹已经开始时，新一轮若仍等到 land-65ms 再启动，会让 glyph 以旧 scale
+      // 冻结数百毫秒。中断接续直接从当前 scale 起跳，不再等待新的 delay。
+      const continues = Boolean(previous && !isBouncePending(previous));
       if (previous) finishAnimation(previous);
       const bounce = glyph.animate(bounceKeyframes(from, METRIC_LANDING.unitBounceAmplitude), {
         duration: METRIC_LANDING.bounceDuration,
-        delay: Math.max(0, duration - METRIC_LANDING.bounceLead),
+        delay: continues ? 0 : Math.max(0, duration - METRIC_LANDING.bounceLead),
         // backwards：delay 期间保持当前视觉 scale，结束即回到底层 1，不残留。
         fill: 'backwards',
         easing: 'linear',
       });
       bounceRef.current.set(glyph, bounce);
+      targetBounce = bounce;
+      targetBounceContinues = continues;
       const cleanup = () => {
         if (bounceRef.current.get(glyph) === bounce) bounceRef.current.delete(glyph);
       };
@@ -665,8 +672,10 @@ function MetricUnit({ deviceKey, unit, roll, animate, active, tick, landing }: {
         return;
       }
       const delay = Math.max(0, effective - METRIC_LANDING.bounceLead);
-      for (const animation of bounceRef.current.values()) {
-        const effect = animation.effect as KeyframeEffect | null;
+      // 只校正本轮新建且仍在等待落地的目标 glyph 回弹；上一轮已经在自然收尾的
+      // 回弹不再改 delay，已从当前 scale 接续的回弹也不重新等待。
+      if (targetBounce && !targetBounceContinues && glyph && bounceRef.current.get(glyph) === targetBounce) {
+        const effect = targetBounce.effect as KeyframeEffect | null;
         if (effect && typeof effect.updateTiming === 'function') {
           effect.updateTiming({ delay });
         }
