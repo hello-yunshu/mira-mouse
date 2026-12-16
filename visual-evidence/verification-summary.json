@@ -1,0 +1,805 @@
+{
+  "environment": {
+    "browser": "Chrome 157.0.0.0",
+    "platform": "Linux x86_64",
+    "viewport": "1280x757",
+    "numberFlow": "0.6.2",
+    "date": "2026-12-16T19:19:16.462Z"
+  },
+  "scenarios": [
+    {
+      "from": "1600",
+      "to": "1234",
+      "measured": {
+        "digits": "1234",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "2",
+            "delta": [
+              4
+            ],
+            "duration": [
+              402
+            ],
+            "count": 1
+          },
+          {
+            "v": "3",
+            "delta": [
+              7
+            ],
+            "duration": [
+              531
+            ],
+            "count": 1
+          },
+          {
+            "v": "4",
+            "delta": [
+              6
+            ],
+            "duration": [
+              488
+            ],
+            "count": 1
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": {
+        "frames": 33,
+        "digitMin": 0.9464,
+        "unitMin": null,
+        "unitMax": null,
+        "unitLast": null,
+        "digitLast": null
+      },
+      "clean": {
+        "digits": "1234",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "1234",
+      "to": "9876",
+      "measured": {
+        "digits": "9876",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "9",
+            "delta": [
+              -8
+            ],
+            "duration": [
+              574
+            ],
+            "count": 1
+          },
+          {
+            "v": "8",
+            "delta": [
+              -6
+            ],
+            "duration": [
+              488
+            ],
+            "count": 1
+          },
+          {
+            "v": "7",
+            "delta": [
+              -4
+            ],
+            "duration": [
+              402
+            ],
+            "count": 1
+          },
+          {
+            "v": "6",
+            "delta": [
+              -2
+            ],
+            "duration": [
+              316
+            ],
+            "count": 1
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": null,
+      "clean": {
+        "digits": "9876",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "9876",
+      "to": "125",
+      "measured": {
+        "digits": "125",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "0",
+            "delta": [
+              9
+            ],
+            "duration": [
+              600
+            ],
+            "count": 1
+          },
+          {
+            "v": "1",
+            "delta": [
+              7
+            ],
+            "duration": [
+              531
+            ],
+            "count": 1
+          },
+          {
+            "v": "2",
+            "delta": [
+              5
+            ],
+            "duration": [
+              445
+            ],
+            "count": 1
+          },
+          {
+            "v": "5",
+            "delta": [
+              1
+            ],
+            "duration": [
+              273
+            ],
+            "count": 1
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": null,
+      "clean": {
+        "digits": "125",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "125",
+      "to": "800",
+      "measured": {
+        "digits": "800",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "8",
+            "delta": [
+              -7
+            ],
+            "duration": [
+              531
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [
+              -8
+            ],
+            "duration": [
+              574
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [
+              -5
+            ],
+            "duration": [
+              445
+            ],
+            "count": 1
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": null,
+      "clean": {
+        "digits": "800",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "800",
+      "to": "1000",
+      "measured": {
+        "digits": "1000",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [
+              -1
+            ],
+            "duration": [
+              273
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [
+              -2
+            ],
+            "duration": [
+              316
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": null,
+      "clean": {
+        "digits": "1000",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "1000",
+      "to": "400",
+      "measured": {
+        "digits": "400",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "0",
+            "delta": [
+              1
+            ],
+            "duration": [
+              273
+            ],
+            "count": 1
+          },
+          {
+            "v": "4",
+            "delta": [
+              6
+            ],
+            "duration": [
+              488
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": null,
+      "clean": {
+        "digits": "400",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "400",
+      "to": "1600",
+      "measured": {
+        "digits": "1600",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [
+              -1
+            ],
+            "duration": [
+              273
+            ],
+            "count": 1
+          },
+          {
+            "v": "6",
+            "delta": [
+              -2
+            ],
+            "duration": [
+              316
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "motion": null,
+      "clean": {
+        "digits": "1600",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "1600 DPI",
+      "to": "1000 Hz",
+      "measured": {
+        "digits": "1000",
+        "unit": "Hz",
+        "rolling": "true",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [
+              6
+            ],
+            "duration": [
+              488
+            ],
+            "count": 1
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [
+            488
+          ],
+          [
+            488
+          ]
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": [
+              {
+                "delay": 423,
+                "dur": 280,
+                "frames": 33,
+                "min": 0.9725,
+                "max": 1.0075
+              }
+            ]
+          }
+        ]
+      },
+      "motion": {
+        "frames": 32,
+        "digitMin": 0.9543,
+        "unitMin": 0.9772,
+        "unitMax": 1.0061,
+        "unitLast": null,
+        "digitLast": null
+      },
+      "clean": {
+        "digits": "1000",
+        "unit": "Hz",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "1000 DPI",
+      "to": "1000 Hz",
+      "measured": {
+        "digits": "1000",
+        "unit": "Hz",
+        "rolling": "true",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [
+            600
+          ],
+          [
+            600
+          ]
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": [
+              {
+                "delay": 535,
+                "dur": 280,
+                "frames": 33,
+                "min": 0.9725,
+                "max": 1.0075
+              }
+            ]
+          }
+        ]
+      },
+      "motion": {
+        "frames": 32,
+        "digitMin": null,
+        "unitMin": 0.9758,
+        "unitMax": 1.0075,
+        "unitLast": null,
+        "digitLast": null
+      },
+      "clean": {
+        "digits": "1000",
+        "unit": "Hz",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "from": "rapid 1600 DPI -> Hz -> DPI 120ms",
+      "mid": {
+        "digits": "1600",
+        "unit": "DPI",
+        "rolling": "true",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "6",
+            "delta": [
+              6,
+              -6
+            ],
+            "duration": [
+              488,
+              488
+            ],
+            "count": 2
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "0",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [
+            488
+          ],
+          [
+            488
+          ]
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": [
+              {
+                "delay": 423,
+                "dur": 280,
+                "frames": 33,
+                "min": 0.9725,
+                "max": 1.0075
+              }
+            ]
+          },
+          {
+            "line": "Hz",
+            "anims": [
+              {
+                "delay": 423,
+                "dur": 280,
+                "frames": 33,
+                "min": 0.9725,
+                "max": 1.0075
+              }
+            ]
+          }
+        ]
+      },
+      "clean": {
+        "digits": "1600",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    },
+    {
+      "kind": "reduced-motion",
+      "measured": {
+        "digits": "1234",
+        "unit": "DPI",
+        "rolling": "false",
+        "perDigit": [
+          {
+            "v": "1",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "2",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "3",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          },
+          {
+            "v": "4",
+            "delta": [],
+            "duration": [],
+            "count": 0
+          }
+        ],
+        "unitLineDurations": [
+          [],
+          []
+        ],
+        "glyph": [
+          {
+            "line": "DPI",
+            "anims": []
+          },
+          {
+            "line": "Hz",
+            "anims": []
+          }
+        ]
+      },
+      "clean": {
+        "digits": "1234",
+        "unit": "DPI",
+        "rolling": "false",
+        "spinning": 0,
+        "shadowAnimations": 0,
+        "digitNumAnimations": 0,
+        "glyphAnimations": 0
+      }
+    }
+  ]
+}

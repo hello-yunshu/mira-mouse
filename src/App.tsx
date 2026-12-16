@@ -25,6 +25,16 @@ import {
   X,
 } from '@phosphor-icons/react';
 import NumberFlow, { useIsSupported } from '@number-flow/react';
+import {
+  METRIC_LANDING,
+  bounceKeyframes,
+  createMetricLandingController,
+  createMetricLandingPlugin,
+  readVisualScale,
+  unitRollDuration,
+  type MetricLandingController,
+  type MetricLandingPlan,
+} from './motion/metricLanding';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { MOCK_DEVICE, MOCK_DEVICE_ENTRIES } from './mock';
@@ -412,7 +422,16 @@ const METRIC_ROLL_TIMING = { duration: 600, easing: 'cubic-bezier(.32, .72, 0, 1
  *  居中仍由 Mira 的共享数字层负责，两层不对同一段位移重复补偿。
  *  运行环境缺少数值滚动所需的 Web API（WAAPI linear()、CSS.registerProperty 等）
  *  时退化为同样式下的静态文本：读数必须始终正确可见，不允许出现空白。 */
-function MetricQuantity({ text, motionSupported }: { text: string; motionSupported: boolean }) {
+function MetricQuantity({ text, motionSupported, landing }: {
+  text: string;
+  motionSupported: boolean;
+  landing: MetricLandingController;
+}) {
+  // 插件实例随 NumberFlow 实例走：状态（本轮 digit、回弹动画、generation）不能跨设备共享。
+  const plugins = useMemo(() => [createMetricLandingPlugin(landing)], [landing]);
+  useEffect(() => () => {
+    for (const plugin of plugins) plugin.dispose();
+  }, [plugins]);
   const numeric = metricNumericValue(text);
   if (numeric === undefined || !motionSupported) {
     return <span className="metric-quantity-static">{text}</span>;
@@ -426,6 +445,8 @@ function MetricQuantity({ text, motionSupported }: { text: string; motionSupport
       // 字符滚动与宽度补偿共用一条时间线（NumberFlow 的 spinTiming 会回落到
       // transformTiming）。不指定就吃默认的 900ms，宽度靠 scaleX 补、单位却挂在
       // 布局宽度上——两条时间线不一致，位数一变单位就先跳到位、收尾还要再爬一段。
+      // 适配器只缩短本轮滚动动画，宽度补偿仍保持 600ms。
+      plugins={plugins}
       transformTiming={METRIC_ROLL_TIMING}
       data-metric-digits={text}
     />
@@ -477,12 +498,16 @@ const METRIC_UNIT_SLOTS = ['DPI', 'Hz'] as const;
  *  DPI / Hz 两个槽位常驻，窗口宽度始终取两者长边；滚完只取消动画并移除滚动状态，
  *  不删除旧行、不重排窗口。这样收尾时不会再发生宽度、遮罩和文字栅格化交接。
  *  快速反向时才从上一段动画的实际位置接续；已经落定后的新切换仍遵循数字方向。
- *  标签本身绝对定位在数字右侧，窗口宽度不会反过来推动数字。 */
-function MetricUnit({ deviceKey, unit, roll, animate }: {
+ *  标签本身绝对定位在数字右侧，窗口宽度不会反过来推动数字。
+ *  纵向时长与本轮数字计划同步（见 metricLanding），回弹只作用在新的内部文字视觉层，
+ *  不改 .metric-unit 的水平 transform，也不改 .metric-unit-line 的纵向 transform。 */
+function MetricUnit({ deviceKey, unit, roll, animate, tick, landing }: {
   deviceKey: string;
   unit: string;
   roll: MetricUnitRoll | null;
   animate: boolean;
+  tick: number;
+  landing: MetricLandingController;
 }) {
   // roll.from/to 与目标 unit 来自同一次读数提交；动画结束时只提交一次 settled
   // tick，避免后续父级重渲染把旧单位重新标成 rolling。没有收尾定时器或删行提交。
@@ -497,6 +522,7 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
   const trackRef = useRef<HTMLSpanElement>(null);
   const linesRef = useRef(new Map<string, HTMLSpanElement>());
   const animationsRef = useRef<Animation[]>([]);
+  const bounceRef = useRef(new Map<HTMLElement, Animation>());
   const generationRef = useRef(0);
   const runningRef = useRef(false);
 
@@ -507,10 +533,26 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
     const departing = previousUnit ? linesRef.current.get(previousUnit) : undefined;
     const generation = ++generationRef.current;
     const finishRoll = (tick: number) => setSettledTick(tick);
+    // 本轮计划由数字适配器在同一个提交里登记；只换单位时 tick 对不上，回落到 600ms。
+    const plan = landing.claim(tick);
+    const duration = unitRollDuration(plan);
+    let unsubscribe: (() => void) | null = null;
+
+    const finishBounces = () => {
+      for (const animation of bounceRef.current.values()) {
+        try {
+          if (animation.playState !== 'idle') animation.finish();
+        } catch {
+          // 忽略已结束的动画。
+        }
+      }
+      bounceRef.current.clear();
+    };
 
     if (!track || !arriving || !rolling || !currentRoll) {
       animationsRef.current.forEach((animation) => animation.cancel());
       animationsRef.current = [];
+      if (!animate) finishBounces();
       if (arriving && !rolling) arriving.style.transform = 'translateY(0px)';
       if (element && !rolling) element.dataset.rolling = 'false';
       runningRef.current = false;
@@ -541,6 +583,7 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
       if (element) element.dataset.rolling = 'false';
       departing?.classList.remove('is-previous');
       runningRef.current = false;
+      finishBounces();
       finishRoll(currentRoll.tick);
     };
 
@@ -556,7 +599,7 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
     departing?.classList.add('is-previous');
 
     const timing: KeyframeAnimationOptions = {
-      duration: METRIC_ROLL_TIMING.duration,
+      duration,
       easing: METRIC_ROLL_TIMING.easing,
       fill: 'both',
     };
@@ -569,6 +612,65 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
       timing,
     );
     animationsRef.current = [arrival, departure].filter((animation): animation is Animation => Boolean(animation));
+
+    // 回弹提前 65ms 开始，持续 280ms；只缩放新单位的内部文字层，外层水平/纵向
+    // transform 保持原样。连点时从当前视觉缩放接续，不硬复位成 1。
+    const glyph = arriving.querySelector<HTMLElement>('.metric-unit-glyph');
+    if (glyph && typeof glyph.animate === 'function') {
+      const previous = bounceRef.current.get(glyph);
+      // 必须先读当前画面再落定旧动画，否则读到的是复位后的 1。
+      const from = previous ? readVisualScale(glyph) : 1;
+      if (previous) {
+        try {
+          if (previous.playState !== 'idle') previous.finish();
+        } catch {
+          // 忽略已结束的动画。
+        }
+      }
+      const bounce = glyph.animate(bounceKeyframes(from, METRIC_LANDING.unitBounceAmplitude), {
+        duration: METRIC_LANDING.bounceDuration,
+        delay: Math.max(0, duration - METRIC_LANDING.bounceLead),
+        // backwards：delay 期间保持当前视觉 scale，结束即回到底层 1，不残留。
+        fill: 'backwards',
+        easing: 'linear',
+      });
+      bounceRef.current.set(glyph, bounce);
+      const cleanup = () => {
+        if (bounceRef.current.get(glyph) === bounce) bounceRef.current.delete(glyph);
+      };
+      bounce.onfinish = cleanup;
+      bounce.oncancel = cleanup;
+    }
+
+    // 适配器在本轮同步提交后才会确认实际增强是否成功。确认成功时校正为本轮最慢
+    // 数位时长；识别失败（升级契约变化）则连单位一起退回 600ms 并撤掉回弹。
+    const applyPlan = (settled: MetricLandingPlan) => {
+      if (generation !== generationRef.current) return;
+      const effective = unitRollDuration(settled);
+      for (const animation of animationsRef.current) {
+        const effect = animation.effect as KeyframeEffect | null;
+        if (effect && typeof effect.updateTiming === 'function') {
+          effect.updateTiming({ duration: effective });
+        }
+      }
+      if (settled.degraded) {
+        finishBounces();
+        return;
+      }
+      const delay = Math.max(0, effective - METRIC_LANDING.bounceLead);
+      for (const animation of bounceRef.current.values()) {
+        const effect = animation.effect as KeyframeEffect | null;
+        if (effect && typeof effect.updateTiming === 'function') {
+          effect.updateTiming({ delay });
+        }
+      }
+    };
+    if (plan) {
+      if (plan.final) applyPlan(plan);
+      else unsubscribe = landing.subscribe((settled) => {
+        if (settled === plan) applyPlan(settled);
+      });
+    }
 
     arrival.onfinish = () => {
       if (generation !== generationRef.current) return;
@@ -583,12 +685,24 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
       runningRef.current = false;
       finishRoll(currentRoll.tick);
     };
-  }, [animate, currentRoll, deviceKey, previousUnit, rolling, unit]);
+
+    return () => {
+      unsubscribe?.();
+    };
+  }, [animate, currentRoll, deviceKey, landing, previousUnit, rolling, tick, unit]);
 
   useLayoutEffect(() => () => {
     generationRef.current += 1;
     animationsRef.current.forEach((animation) => animation.cancel());
     animationsRef.current = [];
+    for (const animation of bounceRef.current.values()) {
+      try {
+        if (animation.playState !== 'idle') animation.finish();
+      } catch {
+        // 忽略。
+      }
+    }
+    bounceRef.current.clear();
   }, []);
 
   const slots = unit || previousUnit
@@ -613,7 +727,7 @@ function MetricUnit({ deviceKey, unit, roll, animate }: {
             }}
             className={`metric-unit-line${line === unit ? ' is-current' : ''}${line === previousUnit && rolling ? ' is-previous' : ''}`}
           >
-            {line}
+            <span className="metric-unit-glyph">{line}</span>
           </span>
         ))}
       </span>
@@ -639,14 +753,23 @@ function MorphingMetricValue({
   // tick 让同一个方向上再来一次时也能重新启动。
   const [unitRoll, setUnitRoll] = useState<MetricUnitRoll | null>(null);
   const rollTickRef = useRef(0);
+  // 数字与单位共用同一轮落定计划：tick 在每次读数提交前递增，单位层只领取
+  // 同一个 tick 的计划，避免把上一轮数字时长误用到"只换单位"的滚动上。
+  const landing = useMemo(() => createMetricLandingController(), []);
+  const updateTickRef = useRef(0);
+  const [updateTick, setUpdateTick] = useState(0);
 
   useEffect(() => {
     if (!active) return undefined;
     const current = shownRef.current;
     const apply = (next: MetricDisplayValue) => {
       const before = shownRef.current;
+      // 换设备或读数缺失时，旧滚动对不得在单位恢复后重新播放。
+      if (before.deviceKey !== next.deviceKey) landing.reset();
+      updateTickRef.current += 1;
+      landing.expect(updateTickRef.current);
+      setUpdateTick(updateTickRef.current);
       if (before.deviceKey !== next.deviceKey || !next.unit) {
-        // 换设备或读数缺失时，旧滚动对不得在单位恢复后重新播放。
         setUnitRoll(null);
       } else if (before.unit !== next.unit && before.unit) {
         rollTickRef.current += 1;
@@ -686,7 +809,7 @@ function MorphingMetricValue({
       apply({ ...current, text, unit });
     }
     return undefined;
-  }, [active, contextTransitionDelay, deviceKey, text, unit, variant]);
+  }, [active, contextTransitionDelay, deviceKey, landing, text, unit, variant]);
 
   // 位数变化时，NumberFlow 的布局宽度是瞬变的，画出来的宽度才是动画的；单位挂在
   // 布局宽度上，于是会先跳到新位置。这里量出单位自己挪了多少，反向补偿成一个等长
@@ -880,7 +1003,8 @@ function MorphingMetricValue({
     shiftRunRef.current += 1;
     removeShiftSettleRef.current?.();
     removeShiftSettleRef.current = null;
-  }, []);
+    landing.reset();
+  }, [landing]);
 
   return (
     <span
@@ -894,9 +1018,16 @@ function MorphingMetricValue({
         key={shown.deviceKey}
       >
         <strong className="shared-control-metric-text">
-          <MetricQuantity text={shown.text} motionSupported={motionSupported} />
+          <MetricQuantity text={shown.text} motionSupported={motionSupported} landing={landing} />
         </strong>
-        <MetricUnit deviceKey={shown.deviceKey} unit={shown.unit} roll={unitRoll} animate={canAnimate} />
+        <MetricUnit
+          deviceKey={shown.deviceKey}
+          unit={shown.unit}
+          roll={unitRoll}
+          animate={canAnimate}
+          tick={updateTick}
+          landing={landing}
+        />
       </span>
     </span>
   );

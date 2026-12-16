@@ -1546,6 +1546,12 @@ body:has(.platform-fallback:not(.web-preview)) {
   transform: translateY(15px);
 }
 .metric-unit-line.is-current { transform: translateY(0px); }
+/* 单位回弹只缩放这一层内部文字：外层 .metric-unit 的水平补偿与 .metric-unit-line
+   的纵向滚动保持原 transform，不参与数字盒测量，也不影响窗口裁剪。 */
+.metric-unit-glyph {
+  display: inline-block;
+  transform-origin: 50% 50%;
+}
 /* 终态隐藏已移出窗口的槽位，避免 15px 行盒下方那 3px 抗锯齿残影；滚动中的
    is-previous 必须保持可见。visibility 不改变 grid 尺寸，最长宽度仍然稳定。 */
 .metric-unit-line:not(.is-current):not(.is-previous) { visibility: hidden; }
