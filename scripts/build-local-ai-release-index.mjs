@@ -5,6 +5,7 @@ import { basename, resolve } from 'node:path';
 import {
   MIRA_RUNTIME_TARGETS,
   matchesTarget,
+  verifyRillSignedIndex,
 } from './signed-release-index.mjs';
 import {
   materializePublishedArtifact,
@@ -34,8 +35,6 @@ const describeLocal = (path) => {
 
 // Runtime 二进制由 rill-ml releases 托管，从其 stable-index.json 提取 URL/SHA-256/size。
 const RILL_ML_INDEX_URL = `https://github.com/hello-yunshu/rill-ml/releases/download/v${runtimeVersion}/stable-index.json`;
-const RILL_INDEX_PUBLISHER_KEY_ID = 'rillml-examples-2026-001';
-const RILL_INDEX_PUBLIC_KEY_HEX = '29fd1fc2f22bd7e405aec167ff0a0d8de791f011c415075d4c5f9f64fd93fc2e';
 const MIRA_INDEX_PUBLISHER_KEY_ID = 'mira-rill-2026-002';
 const MIRA_INDEX_PUBLIC_KEY_HEX = 'ae4633988fd9e02a824bb9072f1dcf470a0b1d74bbc7905aaea00a62139e1479';
 
@@ -121,12 +120,7 @@ async function fetchRuntimeArtifacts() {
     throw new Error(`fetch rill-ml stable-index.json: ${response.status} ${response.statusText}`);
   }
   const index = await response.json();
-  verifySignedIndex(
-    index,
-    RILL_INDEX_PUBLISHER_KEY_ID,
-    RILL_INDEX_PUBLIC_KEY_HEX,
-    'rill-ml stable-index.json',
-  );
+  verifyRillSignedIndex(index, 'rill-ml stable-index.json');
   const artifacts = index?.payload?.artifacts;
   if (index?.payload?.schemaVersion !== 3) {
     throw new Error('rill-ml stable-index.json does not use schema version 3');

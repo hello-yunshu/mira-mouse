@@ -20,9 +20,18 @@ const MAX_RUNTIME_BYTES: u64 = 64 * 1024 * 1024;
 const RILL_ML_RELEASE_BASE: &str = "https://github.com/hello-yunshu/rill-ml/releases/download";
 const RILL_ML_STABLE_INDEX_URL: &str =
     "https://github.com/hello-yunshu/rill-ml/releases/download/local-ai-stable/stable-index.json";
-const RILL_INDEX_PUBLISHER_KEY_ID: &str = "rillml-examples-2026-001";
-const RILL_INDEX_PUBLIC_KEY_HEX: &str =
-    "29fd1fc2f22bd7e405aec167ff0a0d8de791f011c415075d4c5f9f64fd93fc2e";
+// Rotation overlap: old key remains trusted for historical stable indexes;
+// new indexes are signed with the 002 key.
+const RILL_INDEX_TRUSTED_KEYS: &[(&str, &str)] = &[
+    (
+        "rillml-examples-2026-001",
+        "29fd1fc2f22bd7e405aec167ff0a0d8de791f011c415075d4c5f9f64fd93fc2e",
+    ),
+    (
+        "rillml-examples-2026-002",
+        "bf16964512fd575fbf35ba8bd4fd2e9a97fd9334b3d2cae6ec2d59d0d366f049",
+    ),
+];
 
 #[derive(Parser)]
 struct Cli {
@@ -637,10 +646,13 @@ fn verify_rill_ml_index(index: &SignedReleaseIndex) -> Result<()> {
         .validate_shape()
         .map_err(anyhow::Error::msg)
         .context("invalid rill-ml stable-index.json")?;
-    if index.payload.publisher_key_id != RILL_INDEX_PUBLISHER_KEY_ID {
-        bail!("rill-ml stable-index.json uses an untrusted publisher");
-    }
-    let public_key: [u8; 32] = hex::decode(RILL_INDEX_PUBLIC_KEY_HEX)?
+    let public_key_hex = RILL_INDEX_TRUSTED_KEYS
+        .iter()
+        .find_map(|(key_id, public_key_hex)| {
+            (*key_id == index.payload.publisher_key_id).then_some(*public_key_hex)
+        })
+        .ok_or_else(|| anyhow::anyhow!("rill-ml stable-index.json uses an untrusted publisher"))?;
+    let public_key: [u8; 32] = hex::decode(public_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid Rill index public key length"))?;
     let verifying_key = VerifyingKey::from_bytes(&public_key)?;

@@ -1,12 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createPublicKey, verify } from 'node:crypto';
 
-export const RILL_INDEX_PUBLISHER_KEY_ID = 'rillml-examples-2026-001';
+export const RILL_INDEX_PUBLISHER_KEY_ID = 'rillml-examples-2026-002';
 export const RILL_INDEX_PUBLIC_KEY_HEX =
-  '29fd1fc2f22bd7e405aec167ff0a0d8de791f011c415075d4c5f9f64fd93fc2e';
+  'bf16964512fd575fbf35ba8bd4fd2e9a97fd9334b3d2cae6ec2d59d0d366f049';
+// 轮换过渡期：同时信任旧发布 key（用于验证尚未切到新 key 的历史 stable index）
+// 与新发布 key。每把 key 只绑定自己的 publisherKeyId，不做跨 key 混用。
+export const RILL_INDEX_TRUSTED_KEYS = Object.freeze({
+  'rillml-examples-2026-001':
+    '29fd1fc2f22bd7e405aec167ff0a0d8de791f011c415075d4c5f9f64fd93fc2e',
+  'rillml-examples-2026-002':
+    'bf16964512fd575fbf35ba8bd4fd2e9a97fd9334b3d2cae6ec2d59d0d366f049',
+});
 export const MIRA_INDEX_PUBLISHER_KEY_ID = 'mira-rill-2026-002';
 export const MIRA_INDEX_PUBLIC_KEY_HEX =
   'ae4633988fd9e02a824bb9072f1dcf470a0b1d74bbc7905aaea00a62139e1479';
+
+export function resolveRillIndexTrust(index, label) {
+  const publisherKeyId = index?.payload?.publisherKeyId;
+  if (
+    typeof publisherKeyId !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(RILL_INDEX_TRUSTED_KEYS, publisherKeyId)
+  ) {
+    throw new Error(`${label} uses an untrusted publisher`);
+  }
+  return {
+    publisherKeyId,
+    publicKeyHex: RILL_INDEX_TRUSTED_KEYS[publisherKeyId],
+  };
+}
+
+export function verifyRillSignedIndex(index, label) {
+  const { publisherKeyId, publicKeyHex } = resolveRillIndexTrust(index, label);
+  verifySignedIndex(index, publisherKeyId, publicKeyHex, label);
+}
 
 export function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);

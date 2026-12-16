@@ -5,11 +5,10 @@ import {
   MIRA_INDEX_PUBLIC_KEY_HEX,
   MIRA_INDEX_PUBLISHER_KEY_ID,
   MIRA_RUNTIME_TARGETS,
-  RILL_INDEX_PUBLIC_KEY_HEX,
-  RILL_INDEX_PUBLISHER_KEY_ID,
   compareVersions,
   matchesTarget,
   parseStableVersion,
+  verifyRillSignedIndex,
   verifySignedIndex,
 } from './signed-release-index.mjs';
 
@@ -28,12 +27,7 @@ verifySignedIndex(
   MIRA_INDEX_PUBLIC_KEY_HEX,
   'current Mira local AI index',
 );
-verifySignedIndex(
-  rillIndex,
-  RILL_INDEX_PUBLISHER_KEY_ID,
-  RILL_INDEX_PUBLIC_KEY_HEX,
-  'latest Rill stable index',
-);
+verifyRillSignedIndex(rillIndex, 'latest Rill stable index');
 if (
   currentIndex.payload.schemaVersion < 2 ||
   currentIndex.payload.schemaVersion > 3 ||

@@ -3,10 +3,9 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   MIRA_RUNTIME_TARGETS,
-  RILL_INDEX_PUBLIC_KEY_HEX,
-  RILL_INDEX_PUBLISHER_KEY_ID,
   matchesTarget,
   parseStableVersion,
+  resolveRillIndexTrust,
   verifySignedIndex,
 } from './signed-release-index.mjs';
 
@@ -35,10 +34,11 @@ const raw = indexPath
   ? readFileSync(resolve(indexPath))
   : Buffer.from(await fetchIndex(indexUrl));
 const signedIndex = JSON.parse(raw.toString('utf8'));
+const rillTrust = resolveRillIndexTrust(signedIndex, 'Rill latest stable index');
 verifySignedIndex(
   signedIndex,
-  RILL_INDEX_PUBLISHER_KEY_ID,
-  RILL_INDEX_PUBLIC_KEY_HEX,
+  rillTrust.publisherKeyId,
+  rillTrust.publicKeyHex,
   'Rill latest stable index',
 );
 
