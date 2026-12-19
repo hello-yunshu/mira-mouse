@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
-#
-# Mira Homebrew Cask template.
-#
-# The CI job `homebrew-tap` in .github/workflows/pipeline.yml reads this file,
-# substitutes __VERSION__ and __SHA256__, and pushes the rendered result to
-# hello-yunshu/homebrew-mira at Casks/mira.rb. Do not edit those two tokens by
-# hand; the rest of the cask body can be adjusted here and will propagate on
-# the next release.
+
 cask "mira" do
   version "__VERSION__"
   sha256 "__SHA256__"
