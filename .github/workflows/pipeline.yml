@@ -86,7 +86,7 @@ jobs:
       - name: Check rill dependency compatibility
         # host rill-runtime-protocol / handler rill-ml / runtime release major.minor
         # 必须一致；IPC API=2、handler ABI=1。任一不一致即失败。
-        run: node scripts/check-rill-compatibility.mjs --expected-rill-version 1.5.6
+        run: node scripts/check-rill-compatibility.mjs --expected-rill-version 1.10.0
       - name: Build battery handler with the committed lockfile
         run: cargo build --manifest-path handlers/mira-battery-handler/Cargo.toml --locked
       - name: Create placeholder sidecar for lint/test
@@ -127,9 +127,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     env:
-      # App workspace/handler 仍锁定 rill-ml 1.5.6；发布必须使用同一
+      # App workspace/handler 仍锁定 rill-ml 1.10.0；发布必须使用同一
       # major.minor 的 runtime，不能盲目跟随 rill-ml 的最新 minor。
-      RILL_VERSION: '1.5.6'
+      RILL_VERSION: '1.10.0'
     outputs:
       version: ${{ steps.rill.outputs.version }}
       tag: ${{ steps.rill.outputs.tag }}
