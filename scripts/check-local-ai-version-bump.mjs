@@ -214,7 +214,16 @@ const artifacts = [
     name: 'app',
     current: workspaceVersion(rootCargo),
     base: versionAt(baseCommit, 'Cargo.toml', workspaceVersion),
-    contentChanged: changed.some((path) => matchers.get('app').some((re) => re.test(path))),
+    // 随包模型/handler 是独立版本发布物的同步产物，其身份由
+    // check-version-sources.mjs 对照 local-ai/model-manifest.json 与
+    // handlers/mira-battery-handler/manifest.template.json 校验；更新它们
+    // 必须同时推进对应发布物版本（由 model/handler 规则约束），不应误判为
+    // 应用功能改动而强制推进 App 版本。
+    contentChanged: changed.some(
+      (path) =>
+        !path.startsWith('src-tauri/resources/local-ai/') &&
+        matchers.get('app').some((re) => re.test(path)),
+    ),
     note: 'Cargo.toml [workspace.package].version',
   },
 ];
