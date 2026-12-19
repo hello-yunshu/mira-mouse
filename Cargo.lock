@@ -3505,9 +3505,9 @@ dependencies = [
 
 [[package]]
 name = "rill-ml"
-version = "1.5.6"
+version = "1.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a77b2003338e37f786761d563766653c00b1fe1e468e65b0316f1e41bcab6524"
+checksum = "304f0c43d7c6ff343f11635fd262e1d559de2e29ff15ec18ac750bc6bd4d3a17"
 dependencies = [
  "serde",
  "serde_json",
@@ -3517,9 +3517,9 @@ dependencies = [
 
 [[package]]
 name = "rill-runtime-protocol"
-version = "1.5.6"
+version = "1.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b68a212d227e8dd0acf3d99d08729ce395077d0da2335155a4282c5d8abc481"
+checksum = "144b27f82ee432c35b7ac161e42f576cc76852f2b3df55ad6f67d1f5cb347a9c"
 dependencies = [
  "serde",
  "serde_json",

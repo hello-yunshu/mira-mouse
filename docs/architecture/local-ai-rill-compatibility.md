@@ -1,7 +1,7 @@
-# Mira Local AI × Rill 1.5 Stable 兼容性架构文档
+# Mira Local AI × Rill 1.10 Stable 兼容性架构文档
 
 > 状态：已实现（阶段 0–6）
-本文档说明 Mira 当前如何**可复现、可回退、可审计**地消费 Rill 1.5 Stable，以及各实验能力所处的路径与开关。
+本文档说明 Mira 当前如何**可复现、可回退、可审计**地消费 Rill 1.10 Stable，以及各实验能力所处的路径与开关。
 
 当前生产契约：签名 Stable release、release-index schema v3、Runtime API 2、Handler API 1；Preview IPC v3 不进入生产。当前 Local AI 发布目标为 macOS ARM64。
 
@@ -14,18 +14,18 @@
 依赖声明不做永久精确锁死，允许后续兼容升级：
 
 ```toml
-rill-ml = { version = "1.5", default-features = false }
-rill-runtime-protocol = "1.5"
+rill-ml = { version = "1.10", default-features = false, features = ["serde"] }
+rill-runtime-protocol = "1.10"
 ```
 
-实际可复现版本由**已提交的锁文件**保证；当前 committed lock 为 `1.5.6`，而不是永久 `=1.5.6` pin。
+实际可复现版本由**已提交的锁文件**保证；当前 committed lock 为 `1.10.0`，而不是永久 `=1.10.0` pin。
 
 ### 1.2 锁文件
 
 | 位置 | 作用 |
 |---|---|
-| 根 `Cargo.lock` | workspace（含 `mira-local-ai`）解析到 `rill-ml 1.5.6` |
-| `handlers/mira-battery-handler/Cargo.lock` | 独立 workspace 的 handler 解析到 `rill-ml 1.5.6` |
+| 根 `Cargo.lock` | workspace（含 `mira-local-ai`）解析到 `rill-ml 1.10.0` |
+| `handlers/mira-battery-handler/Cargo.lock` | 独立 workspace 的 handler 解析到 `rill-ml 1.10.0` |
 
 ### 1.3 CI 可复现
 
@@ -58,7 +58,7 @@ handler API = 1
 
 脚本失败时以非零状态退出，作为 CI 门禁。
 
-> 说明：Rill 1.5.6 保持 `RUNTIME_API_VERSION = 2`、`HANDLER_API_VERSION = 1`；Mira 不把兼容策略改成永久 patch pin。
+> 说明：Rill 1.10.0 保持 `RUNTIME_API_VERSION = 2`、`HANDLER_API_VERSION = 1`；Mira 不把兼容策略改成永久 patch pin。
 
 ---
 
@@ -140,7 +140,7 @@ weight = max(exp(-age_hours / tau), MIN_RECENCY_WEIGHT)
 
 ### 4.2 训练与评价
 
-- 开启时调用 Rill 1.5.6 的 `learn_weighted(features, target, weight)`。
+- 开启时调用 Rill 1.10.0 的 `learn_weighted(features, target, weight)`。
 - 评价指标同步维护 `weighted_mae`、`recent_mae`（最近 `quality_window` 小时验证窗口）、`effective_sample_weight`，同时保留普通 `candidate_mae` 便于比较长期稳定性。
 - 加权模式下质量门使用 `weighted_mae` 作为候选质量指标。
 
