@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { downloadVersion } from './download-version.mjs';
 import { readFile } from 'node:fs/promises';
 
 function assertNoOwnVersion(name, object) {
@@ -197,7 +198,7 @@ for (const path of ['README.md', 'README.en.md']) {
     ['Windows download', /releases\/latest\/download\/Mira_Windows_(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)_x64-setup\.exe/],
     ['Linux download', /releases\/latest\/download\/Mira_Linux_(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)_amd64\.AppImage/],
   ]) {
-    assertSynced(`${path} ${label}`, readme, pattern, appVersion);
+    assertSynced(`${path} ${label}`, readme, pattern, downloadVersion(appVersion));
   }
 }
 
