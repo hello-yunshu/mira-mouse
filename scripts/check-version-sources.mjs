@@ -1,6 +1,44 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { inflateRawSync } from 'node:zlib';
+
+function readZipEntry(path, entryName) {
+  const data = readFileSync(path);
+  let eocd = -1;
+  for (let index = data.length - 22; index >= Math.max(0, data.length - 22 - 65535); index -= 1) {
+    if (data.readUInt32LE(index) === 0x06054b50) {
+      eocd = index;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error(`${path} is not a ZIP archive`);
+  const count = data.readUInt16LE(eocd + 10);
+  let offset = data.readUInt32LE(eocd + 16);
+  for (let index = 0; index < count; index += 1) {
+    if (data.readUInt32LE(offset) !== 0x02014b50) throw new Error(`${path} has an invalid ZIP directory`);
+    const method = data.readUInt16LE(offset + 10);
+    const compressedSize = data.readUInt32LE(offset + 20);
+    const nameLength = data.readUInt16LE(offset + 28);
+    const extraLength = data.readUInt16LE(offset + 30);
+    const commentLength = data.readUInt16LE(offset + 32);
+    const localOffset = data.readUInt32LE(offset + 42);
+    const name = data.toString('utf8', offset + 46, offset + 46 + nameLength);
+    if (name === entryName) {
+      if (data.readUInt32LE(localOffset) !== 0x04034b50) throw new Error(`${path} has an invalid ZIP header`);
+      const localNameLength = data.readUInt16LE(localOffset + 26);
+      const localExtraLength = data.readUInt16LE(localOffset + 28);
+      const start = localOffset + 30 + localNameLength + localExtraLength;
+      const compressed = data.subarray(start, start + compressedSize);
+      if (method === 0) return compressed;
+      if (method === 8) return inflateRawSync(compressed);
+      throw new Error(`${path} uses unsupported ZIP compression method ${method}`);
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  throw new Error(`${path} is missing ${entryName}`);
+}
 
 function assertNoOwnVersion(name, object) {
   if (Object.hasOwn(object, 'version')) {
@@ -174,6 +212,24 @@ if (handlerManifest.version !== handlerVersion) {
 const modelManifest = JSON.parse(await readFile('local-ai/model-manifest.json', 'utf8'));
 if (!semver.test(modelManifest.version)) {
   throw new Error('local-ai/model-manifest.json must define a SemVer version');
+}
+
+for (const [label, packPath, expected] of [
+  ['handler', 'src-tauri/resources/local-ai/handler.rillhandler', handlerManifest],
+  ['model', 'src-tauri/resources/local-ai/model.rillpack', modelManifest],
+]) {
+  const bundled = JSON.parse(readZipEntry(packPath, 'manifest.json').toString('utf8'));
+  for (const field of ['id', 'version', 'publisherKeyId', 'minRuntimeVersion']) {
+    if (bundled[field] !== expected[field]) {
+      throw new Error(
+        `bundled ${label} pack ${packPath} has ${field}=${bundled[field]} but the manifest requires ${expected[field]}`,
+      );
+    }
+  }
+}
+const indexBuilder = await readFile('scripts/build-local-ai-release-index.mjs', 'utf8');
+if (!indexBuilder.includes('minRuntimeVersion: handlerMinRuntimeVersion')) {
+  throw new Error('local AI release index must take the handler minRuntimeVersion from the manifest template');
 }
 
 const localAiCargo = await readFile('crates/mira-local-ai/Cargo.toml', 'utf8');

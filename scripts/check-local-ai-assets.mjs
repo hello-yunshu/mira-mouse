@@ -87,7 +87,7 @@ function versionAtLeast(value, minimum) {
 }
 
 const model = inspect(
-  ['inspect-pack', '--pack', modelPack, '--trust-key', modelTrustKey],
+  ['inspect-pack', '--pack', modelPack, '--model-trust-key', modelTrustKey],
   'Local AI model pack',
 );
 const handler = inspect(
@@ -134,7 +134,7 @@ const handshakeResult = spawnSync(
     modelPack,
     '--handler',
     handlerPack,
-    '--trust-key',
+    '--model-trust-key',
     modelTrustKey,
     '--handler-trust-key',
     handlerTrustKey,

@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "mira-app"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "auto-launch",
  "cc",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "mira-core"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "serde",
  "serde_json",
@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "mira-local-ai"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "chrono",
  "mira-protocol",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "mira-plugin-api"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "semver",
  "serde",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "mira-plugin-runtime"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "mira-protocol"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "serde",
  "serde_json",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "mira-testkit"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "mira-plugin-runtime",
 ]
@@ -5877,7 +5877,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.2.21"
+version = "1.2.22"
 dependencies = [
  "anyhow",
  "clap",
