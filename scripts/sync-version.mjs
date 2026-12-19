@@ -27,7 +27,6 @@
 // 检查模式（CI 专用）绝不修改任何文件（含 handler 与根 Cargo.lock），版本或锁不同步
 // 时直接失败，提示开发者先在本地 `node scripts/sync-version.mjs` 更新后提交。
 
-import { downloadVersion } from './download-version.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -308,9 +307,9 @@ for (const path of ['README.md', 'README.en.md']) {
     changed |= await apply(
       path,
       new RegExp(`(releases/latest/download/${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?(${suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`),
-      `$1${downloadVersion(version)}$2`,
+      `$1${version}$2`,
       `${label} link`,
-      downloadVersion(version),
+      version,
     );
   }
 }
