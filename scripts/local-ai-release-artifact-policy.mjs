@@ -25,6 +25,21 @@ export function selectPublishedArtifact(candidate, previous) {
   return candidate;
 }
 
+// The signed index may keep a previously published equal-version artifact whose
+// bytes are authoritative, but descriptive metadata must still reflect the
+// current manifest (for example a corrected handler minRuntimeVersion).
+export function reconcileSelectedArtifact(candidate, selected) {
+  if (!selected || selected.kind !== candidate.kind || selected.id !== candidate.id) {
+    return selected;
+  }
+  if (selected.version !== candidate.version) return selected;
+  const merged = { ...selected };
+  for (const key of ['runtimeApiVersion', 'handlerApiVersion', 'minRuntimeVersion']) {
+    if (candidate[key] !== undefined) merged[key] = candidate[key];
+  }
+  return merged;
+}
+
 export async function materializePublishedArtifact(candidatePath, candidate, selected, fetchImpl = fetch) {
   if (
     candidate.url === selected.url &&
