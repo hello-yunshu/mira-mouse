@@ -12,6 +12,7 @@ import {
 } from './signed-release-index.mjs';
 import {
   materializePublishedArtifact,
+  reconcileSelectedArtifact,
   selectPublishedArtifact,
 } from './local-ai-release-artifact-policy.mjs';
 
@@ -86,7 +87,7 @@ async function preserveNewerPublishedArtifacts(candidates, currentIndexPath) {
   const selected = [];
   for (const candidate of candidates) {
     const previous = published.get(artifactIdentity(candidate));
-    const artifact = selectPublishedArtifact(candidate, previous);
+    const artifact = reconcileSelectedArtifact(candidate, selectPublishedArtifact(candidate, previous));
     const path = localAssetPath(candidate);
     if (path && (await materializePublishedArtifact(path, candidate, artifact))) {
       console.log(
