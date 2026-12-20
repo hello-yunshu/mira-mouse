@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   materializePublishedArtifact,
+  reconcileSelectedArtifact,
   selectPublishedArtifact,
 } from './local-ai-release-artifact-policy.mjs';
 
@@ -20,6 +21,26 @@ assert.equal(selectPublishedArtifact(candidate, sameUrlPrevious), candidate);
 assert.equal(selectPublishedArtifact(candidate, olderPrevious), candidate);
 assert.equal(selectPublishedArtifact(candidate, newerPrevious), newerPrevious);
 assert.equal(selectPublishedArtifact(candidate, differentUrlPrevious), differentUrlPrevious);
+const sameBytesPrevious = {
+  ...candidate,
+  url: 'https://example.test/app/v1.2.6/handler.rillhandler',
+};
+assert.equal(selectPublishedArtifact(candidate, sameBytesPrevious), candidate);
+
+const staleMetadataPrevious = {
+  ...differentUrlPrevious,
+  version: candidate.version,
+  minRuntimeVersion: '0.7.1',
+  handlerApiVersion: 1,
+};
+const reconciled = reconcileSelectedArtifact(
+  { ...candidate, minRuntimeVersion: '1.0.0', handlerApiVersion: 1 },
+  staleMetadataPrevious,
+);
+assert.equal(reconciled.minRuntimeVersion, '1.0.0');
+assert.equal(reconciled.url, staleMetadataPrevious.url);
+assert.equal(reconciled.sha256, staleMetadataPrevious.sha256);
+assert.equal(reconciled.size, staleMetadataPrevious.size);
 
 const newerBytes = Buffer.from('published-newer-handler');
 const newerPublished = {

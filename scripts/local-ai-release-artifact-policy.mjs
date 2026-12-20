@@ -12,9 +12,32 @@ export function selectPublishedArtifact(candidate, previous) {
   // A newer published artifact remains authoritative. Equal-version artifacts at the
   // same URL are replaceable because app releases are intentionally overwritten by
   // the release workflow; keep the candidate digest in sync with those bytes.
+  // Equal-version artifacts with identical bytes at a new release URL are the same
+  // artifact, so accept the candidate and let corrected metadata (for example the
+  // handler minRuntimeVersion read from its manifest) enter the new signed index.
   if (comparison > 0) return previous;
-  if (comparison === 0 && previous.url !== candidate.url) return previous;
+  if (comparison === 0) {
+    if (previous.sha256 === candidate.sha256 && previous.size === candidate.size) {
+      return candidate;
+    }
+    if (previous.url !== candidate.url) return previous;
+  }
   return candidate;
+}
+
+// The signed index may keep a previously published equal-version artifact whose
+// bytes are authoritative, but descriptive metadata must still reflect the
+// current manifest (for example a corrected handler minRuntimeVersion).
+export function reconcileSelectedArtifact(candidate, selected) {
+  if (!selected || selected.kind !== candidate.kind || selected.id !== candidate.id) {
+    return selected;
+  }
+  if (selected.version !== candidate.version) return selected;
+  const merged = { ...selected };
+  for (const key of ['runtimeApiVersion', 'handlerApiVersion', 'minRuntimeVersion']) {
+    if (candidate[key] !== undefined) merged[key] = candidate[key];
+  }
+  return merged;
 }
 
 export async function materializePublishedArtifact(candidatePath, candidate, selected, fetchImpl = fetch) {

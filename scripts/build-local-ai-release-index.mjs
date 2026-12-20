@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import {
+  MIRA_INDEX_PUBLISHER_KEY_ID,
+  MIRA_INDEX_PUBLIC_KEY_HEX,
   MIRA_RUNTIME_TARGETS,
   matchesTarget,
   verifyRillSignedIndex,
+  verifySignedIndex,
 } from './signed-release-index.mjs';
 import {
   materializePublishedArtifact,
+  reconcileSelectedArtifact,
   selectPublishedArtifact,
 } from './local-ai-release-artifact-policy.mjs';
 
@@ -35,39 +39,21 @@ const describeLocal = (path) => {
 
 // Runtime 二进制由 rill-ml releases 托管，从其 stable-index.json 提取 URL/SHA-256/size。
 const RILL_ML_INDEX_URL = `https://github.com/hello-yunshu/rill-ml/releases/download/v${runtimeVersion}/stable-index.json`;
-const MIRA_INDEX_PUBLISHER_KEY_ID = 'mira-rill-2026-002';
-const MIRA_INDEX_PUBLIC_KEY_HEX = 'ae4633988fd9e02a824bb9072f1dcf470a0b1d74bbc7905aaea00a62139e1479';
 
-const canonicalize = (value) => {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, item]) => [key, canonicalize(item)]),
-    );
-  }
-  return value;
-};
-
-function verifySignedIndex(index, publisherKeyId, publicKeyHex, label) {
-  if (index?.payload?.publisherKeyId !== publisherKeyId) {
-    throw new Error(`${label} uses an untrusted publisher`);
-  }
-  if (typeof index.signature !== 'string' || !/^[0-9a-f]{128}$/i.test(index.signature)) {
-    throw new Error(`${label} has an invalid signature encoding`);
-  }
-  const rawKey = Buffer.from(publicKeyHex, 'hex');
-  // RFC 8410 SubjectPublicKeyInfo prefix for a raw 32-byte Ed25519 public key.
-  const publicKey = createPublicKey({
-    key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), rawKey]),
-    format: 'der',
-    type: 'spki',
-  });
-  const payload = Buffer.from(JSON.stringify(canonicalize(index.payload)));
-  if (!verify(null, payload, publicKey, Buffer.from(index.signature, 'hex'))) {
-    throw new Error(`${label} signature verification failed`);
-  }
+const handlerManifest = JSON.parse(
+  readFileSync(resolve('handlers/mira-battery-handler/manifest.template.json'), 'utf8'),
+);
+if (handlerManifest.version !== handlerVersion) {
+  throw new Error(
+    `handler version ${handlerVersion} differs from manifest.template.json ${handlerManifest.version}`,
+  );
+}
+const handlerMinRuntimeVersion = handlerManifest.minRuntimeVersion;
+if (
+  typeof handlerMinRuntimeVersion !== 'string' ||
+  !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(handlerMinRuntimeVersion)
+) {
+  throw new Error('handler manifest template must define a stable minRuntimeVersion');
 }
 
 const artifactIdentity = (artifact) =>
@@ -101,7 +87,7 @@ async function preserveNewerPublishedArtifacts(candidates, currentIndexPath) {
   const selected = [];
   for (const candidate of candidates) {
     const previous = published.get(artifactIdentity(candidate));
-    const artifact = selectPublishedArtifact(candidate, previous);
+    const artifact = reconcileSelectedArtifact(candidate, selectPublishedArtifact(candidate, previous));
     const path = localAssetPath(candidate);
     if (path && (await materializePublishedArtifact(path, candidate, artifact))) {
       console.log(
@@ -180,7 +166,7 @@ const candidates = [
     version: handlerVersion,
     runtimeApiVersion: 2,
     handlerApiVersion: 1,
-    minRuntimeVersion: '0.7.1',
+    minRuntimeVersion: handlerMinRuntimeVersion,
     ...describeLocal(handlerPath),
   },
 ];
