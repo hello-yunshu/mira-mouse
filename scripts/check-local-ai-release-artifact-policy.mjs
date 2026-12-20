@@ -20,6 +20,11 @@ assert.equal(selectPublishedArtifact(candidate, sameUrlPrevious), candidate);
 assert.equal(selectPublishedArtifact(candidate, olderPrevious), candidate);
 assert.equal(selectPublishedArtifact(candidate, newerPrevious), newerPrevious);
 assert.equal(selectPublishedArtifact(candidate, differentUrlPrevious), differentUrlPrevious);
+const sameBytesPrevious = {
+  ...candidate,
+  url: 'https://example.test/app/v1.2.6/handler.rillhandler',
+};
+assert.equal(selectPublishedArtifact(candidate, sameBytesPrevious), candidate);
 
 const newerBytes = Buffer.from('published-newer-handler');
 const newerPublished = {
