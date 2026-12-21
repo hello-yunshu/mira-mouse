@@ -53,9 +53,9 @@
 
 | 系统 | 安装包 |
 |---|---|
-| macOS（Apple Silicon） | [下载 DMG](https://github.com/hello-yunshu/mira-mouse/releases/latest/download/Mira_macOS_1.3.0_aarch64.dmg) |
-| Windows（x64） | [下载安装程序](https://github.com/hello-yunshu/mira-mouse/releases/latest/download/Mira_Windows_1.3.0_x64-setup.exe) |
-| Linux（x86_64） | [下载 AppImage](https://github.com/hello-yunshu/mira-mouse/releases/latest/download/Mira_Linux_1.3.0_amd64.AppImage) |
+| macOS（Apple Silicon） | [下载 DMG](https://github.com/hello-yunshu/mira-mouse/releases/latest/download/Mira_macOS_1.3.1_aarch64.dmg) |
+| Windows（x64） | [下载安装程序](https://github.com/hello-yunshu/mira-mouse/releases/latest/download/Mira_Windows_1.3.1_x64-setup.exe) |
+| Linux（x86_64） | [下载 AppImage](https://github.com/hello-yunshu/mira-mouse/releases/latest/download/Mira_Linux_1.3.1_amd64.AppImage) |
 
 macOS 也可通过 Homebrew 安装：
 
