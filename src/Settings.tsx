@@ -57,7 +57,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   autostart: false,
   startHidden: false,
-  trayShowBatteryTitle: true,
+  trayShowBatteryTitle: false,
   trayIncludeReceiverBattery: false,
   trayShowConnection: true,
   trayShowBatteryIcon: false,

@@ -56,6 +56,8 @@ impl TrayRenderMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayStatusState {
     pub connected: bool,
+    pub dpi: Option<u16>,
+    pub polling_rate_hz: Option<u16>,
     /// 设备显示名（已规范化），未连接时为 None。
     pub device_name: Option<String>,
     /// 设备连接类型，未连接时为 None。
@@ -83,6 +85,8 @@ impl TrayStatusState {
         let Some(snapshot) = snapshot else {
             return TrayStatusState {
                 connected: false,
+                dpi: None,
+                polling_rate_hz: None,
                 device_name: None,
                 connection: None,
                 batteries: Vec::new(),
@@ -132,6 +136,8 @@ impl TrayStatusState {
 
         TrayStatusState {
             connected: true,
+            dpi: snapshot.dpi.filter(|v| *v > 0),
+            polling_rate_hz: snapshot.polling_rate_hz.filter(|v| *v > 0),
             device_name: Some(snapshot.display_name.clone()),
             connection: Some(snapshot.connection),
             batteries,
@@ -269,6 +275,21 @@ mod tests {
             mouse_ready: None,
             family: None,
         }
+    }
+
+    #[test]
+    fn metrics_do_not_require_batteries_and_zero_means_unavailable() {
+        let mut snapshot = make_snapshot(vec![]);
+        snapshot.battery_percent = None;
+        snapshot.dpi = Some(0);
+        snapshot.polling_rate_hz = Some(1000);
+        let state = TrayStatusState::from_snapshot(Some(&snapshot), &test_settings());
+        assert!(state.batteries.is_empty());
+        assert_eq!((state.dpi, state.polling_rate_hz), (None, Some(1000)));
+        snapshot.dpi = Some(800);
+        snapshot.polling_rate_hz = Some(0);
+        let state = TrayStatusState::from_snapshot(Some(&snapshot), &test_settings());
+        assert_eq!((state.dpi, state.polling_rate_hz), (Some(800), None));
     }
 
     #[test]

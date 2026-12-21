@@ -343,8 +343,18 @@ pub fn draw_mouse_icon(
     style: &TrayVisualStyle,
     half_pixel_top_compensation: bool,
 ) {
-    let size = ICON_SIZE;
-    let outer = mouse_shape_bounds(size);
+    // The native panel uses the same geometry at five times the tray
+    // resolution. Alert pulses and EDR buffers retain the 64px grid.
+    let scale = (canvas.width / ICON_SIZE) as i32;
+    let (l, t, r, b) = mouse_shape_bounds(ICON_SIZE);
+    let outer = (l * scale, t * scale, r * scale, b * scale);
+    let stroke = OUTLINE_WIDTH * scale;
+    // The original raster measures corners from inclusive pixel centres.
+    // Scaling the radius alone shortens the curved part at both ends.
+    let corner_adjustment = 2 * (scale - 1);
+    let shape_radius = SHAPE_RADIUS * scale + corner_adjustment;
+    let gap = WHEEL_GAP * scale;
+    let inset_px = FILL_INSET * scale;
 
     let pulse = if style.alert_highlight && !state.mouse_charging {
         style.alert_pulse
@@ -361,8 +371,8 @@ pub fn draw_mouse_icon(
         outer.1,
         outer.2,
         outer.3,
-        SHAPE_RADIUS,
-        OUTLINE_WIDTH,
+        shape_radius,
+        stroke,
         outline,
     );
     // Grow inward first, then feather one pixel outward at the peak.
@@ -376,7 +386,7 @@ pub fn draw_mouse_icon(
             outer.1 - 1,
             outer.2 + 1,
             outer.3 + 1,
-            SHAPE_RADIUS + 1,
+            shape_radius + 1,
             1,
             edge,
         );
@@ -386,7 +396,7 @@ pub fn draw_mouse_icon(
         if coverage == 0 {
             break;
         }
-        let inset = OUTLINE_WIDTH + ring;
+        let inset = stroke + ring;
         let mut color = outline;
         color.a = (i32::from(color.a) * coverage / 255) as u8;
         canvas.stroke_rounded_rect(
@@ -394,14 +404,14 @@ pub fn draw_mouse_icon(
             outer.1 + inset,
             outer.2 - inset,
             outer.3 - inset,
-            SHAPE_RADIUS - inset,
+            shape_radius - inset,
             1,
             color,
         );
     }
 
     // 内部区域（轮廓 + 间隙之后）
-    let inset = OUTLINE_WIDTH + OUTLINE_GAP;
+    let inset = stroke + OUTLINE_GAP * scale;
     let inner = (
         outer.0 + inset,
         outer.1 + inset,
@@ -409,17 +419,17 @@ pub fn draw_mouse_icon(
         outer.3 - inset,
     );
     let fill_area = (
-        inner.0 + FILL_INSET,
-        inner.1 + FILL_INSET,
-        inner.2 - FILL_INSET,
-        inner.3 - FILL_INSET,
+        inner.0 + inset_px,
+        inner.1 + inset_px,
+        inner.2 - inset_px,
+        inner.3 - inset_px,
     );
 
-    let center_x = (size as i32) / 2;
-    let wheel_top = inner.1 + 4;
-    let wheel_bottom = wheel_top + WHEEL_LENGTH;
-    let wheel_left = center_x - WHEEL_WIDTH / 2;
-    let wheel_right = wheel_left + WHEEL_WIDTH;
+    let center_x = canvas.width as i32 / 2;
+    let wheel_top = inner.1 + 4 * scale;
+    let wheel_bottom = wheel_top + WHEEL_LENGTH * scale;
+    let wheel_left = center_x - (WHEEL_WIDTH / 2) * scale;
+    let wheel_right = wheel_left + WHEEL_WIDTH * scale;
 
     // 2. 电量填充（从底部向上）
     if let Some(percentage) = state.mouse_battery {
@@ -430,7 +440,7 @@ pub fn draw_mouse_icon(
         );
         let inner_height = fill_area.3 - fill_area.1;
 
-        if half_pixel_top_compensation && percentage >= 100 {
+        if half_pixel_top_compensation && percentage >= 100 && scale == 1 {
             // macOS 路径：100% 满电时顶部 0.5px 补偿。
             // 主体填充 inner_height - 1 行（不透明），顶部行 alpha=128 半透明，
             // 总加权高度 = inner_height - 0.5，顶部空隙比底部多 0.5px。
@@ -443,18 +453,18 @@ pub fn draw_mouse_icon(
                 fill_y0,
                 fill_area.2,
                 fill_area.3,
-                FILL_RADIUS,
+                FILL_RADIUS * scale + corner_adjustment,
                 fill_color,
             );
             // 中键透明清除（主体区域）
-            if wheel_bottom + WHEEL_GAP >= fill_y0 {
-                let clear_top = fill_y0.max(wheel_top - WHEEL_GAP);
+            if wheel_bottom + gap >= fill_y0 {
+                let clear_top = fill_y0.max(wheel_top - gap);
                 canvas.clear_rounded_rect(
-                    wheel_left - WHEEL_GAP,
+                    wheel_left - gap,
                     clear_top,
-                    wheel_right + WHEEL_GAP,
-                    wheel_bottom + WHEEL_GAP,
-                    WHEEL_GAP,
+                    wheel_right + gap,
+                    wheel_bottom + gap,
+                    gap,
                 );
             }
             // 顶部半透明行（0.5px 补偿）
@@ -469,19 +479,19 @@ pub fn draw_mouse_icon(
                         fill_area.1,
                         fill_area.2,
                         fill_area.3,
-                        FILL_RADIUS,
+                        FILL_RADIUS * scale + corner_adjustment,
                     ) {
                         canvas.blend_pixel(x, top_y, top_color);
                     }
                 }
                 // 顶部行绕开中键透明区
-                if wheel_bottom + WHEEL_GAP >= top_y && wheel_top - WHEEL_GAP <= top_y {
+                if wheel_bottom + gap >= top_y && wheel_top - gap <= top_y {
                     canvas.clear_rounded_rect(
-                        wheel_left - WHEEL_GAP,
+                        wheel_left - gap,
                         top_y,
-                        wheel_right + WHEEL_GAP,
+                        wheel_right + gap,
                         top_y + 1,
-                        WHEEL_GAP,
+                        gap,
                     );
                 }
             }
@@ -490,7 +500,10 @@ pub fn draw_mouse_icon(
             let mut fill_height =
                 inner_height.min((inner_height as u32 * percentage.min(100) as u32 / 100) as i32);
             if !state.mouse_charging && percentage <= super::style::CRITICAL_BATTERY_PERCENT {
-                fill_height = fill_height.max(3);
+                fill_height = fill_height.max(3 * scale);
+            }
+            if half_pixel_top_compensation && percentage >= 100 {
+                fill_height -= scale / 2;
             }
             if fill_height > 0 {
                 let fill_y0 = fill_area.3 - fill_height;
@@ -499,30 +512,30 @@ pub fn draw_mouse_icon(
                     fill_y0,
                     fill_area.2,
                     fill_area.3,
-                    FILL_RADIUS,
+                    FILL_RADIUS * scale + corner_adjustment,
                     fill_color,
                 );
-                // 电量填充绕开中键区域（四周留 WHEEL_GAP 透明边缘）
-                if wheel_bottom + WHEEL_GAP >= fill_y0 {
-                    let clear_top = fill_y0.max(wheel_top - WHEEL_GAP);
+                // 电量填充绕开中键区域（四周留 gap 透明边缘）
+                if wheel_bottom + gap >= fill_y0 {
+                    let clear_top = fill_y0.max(wheel_top - gap);
                     canvas.clear_rounded_rect(
-                        wheel_left - WHEEL_GAP,
+                        wheel_left - gap,
                         clear_top,
-                        wheel_right + WHEEL_GAP,
-                        wheel_bottom + WHEEL_GAP,
-                        WHEEL_GAP,
+                        wheel_right + gap,
+                        wheel_bottom + gap,
+                        gap,
                     );
                 }
             }
         }
     } else {
         // 电量未知：底部绘制灰色弱化短线（不误显示满电）
-        let line_height = 3i32;
+        let line_height = 3 * scale;
         canvas.fill_rounded_rect(
-            inner.0 + 4,
-            inner.3 - line_height - 2,
-            inner.2 - 4,
-            inner.3 - 2,
+            inner.0 + 4 * scale,
+            inner.3 - line_height - 2 * scale,
+            inner.2 - 4 * scale,
+            inner.3 - 2 * scale,
             1,
             style.unknown_fill,
         );
@@ -534,7 +547,7 @@ pub fn draw_mouse_icon(
         state.mouse_battery,
         state.low_battery_threshold,
     );
-    let radius = WHEEL_WIDTH / 2;
+    let radius = (WHEEL_WIDTH / 2) * scale;
     canvas.fill_rounded_rect(
         wheel_left,
         wheel_top,
@@ -578,8 +591,8 @@ pub fn draw_mouse_icon(
 
     // 4. 充电闪电（多边形，叠加在中心）
     if state.mouse_charging {
-        let charging_bolt = charging_bolt_points();
-        canvas.clear_polygon_halo(&charging_bolt, CHARGING_BOLT_HALO_WIDTH);
+        let charging_bolt = charging_bolt_points().map(|(x, y)| (x * scale, y * scale));
+        canvas.clear_polygon_halo(&charging_bolt, CHARGING_BOLT_HALO_WIDTH * scale);
         canvas.fill_polygon(
             &charging_bolt,
             RgbaColor::rgb(
@@ -591,14 +604,15 @@ pub fn draw_mouse_icon(
     }
 
     // 5. 接收器状态：右下角小标记，按现有 trayIncludeReceiverBattery 设置控制。
-    if state.show_receiver && state.connected {
+    // Windows keeps the receiver in its own card, even with a legacy opt-in.
+    if !cfg!(windows) && state.show_receiver && state.connected {
         let marker_color = style.fill_for_receiver(
             state.receiver_battery,
             state.receiver_charging,
             state.low_battery_threshold,
         );
-        canvas.fill_circle(48, 50, 7, style.outline);
-        canvas.fill_circle(48, 50, 5, marker_color);
+        canvas.fill_circle(48 * scale, 50 * scale, 7 * scale, style.outline);
+        canvas.fill_circle(48 * scale, 50 * scale, 5 * scale, marker_color);
     }
 }
 
@@ -903,6 +917,29 @@ mod tests {
         TrayStatusState::from_snapshot(Some(&snapshot), &test_settings())
     }
 
+    #[test]
+    fn panel_outline_tracks_original_pixel_centres() {
+        let state = make_state(None, false);
+        let style = make_style();
+        let original = render_mouse_icon_rgba_macos(&state, &style);
+        let mut panel = IconCanvas::new(320, 320);
+        draw_mouse_icon(&mut panel, &state, &style, true);
+        let hd = panel.into_rgba_bytes();
+        let mut differences = 0;
+        for y in 0..64 {
+            for x in 0..64 {
+                let alpha =
+                    |pixels: &[u8], side: usize, x: usize, y: usize| pixels[(y * side + x) * 4 + 3];
+                let old_edge = alpha(&original, 64, x, y) == style.outline.a;
+                let new_edge = alpha(&hd, 320, x * 5 + 2, y * 5 + 2) == style.outline.a;
+                if old_edge != new_edge {
+                    differences += 1;
+                }
+            }
+        }
+        assert!(differences <= 32, "{differences} different samples");
+    }
+
     fn make_style() -> TrayVisualStyle {
         TrayVisualStyle::from_settings(&test_settings(), TrayTheme::Dark)
     }
@@ -1195,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn render_receiver_marker_changes_icon() {
+    fn receiver_marker_respects_platform_at_tray_and_panel_sizes() {
         let mut settings = test_settings();
         let snapshot = DeviceSnapshot {
             display_name: "Test".into(),
@@ -1241,10 +1278,19 @@ mod tests {
         let with_receiver = TrayStatusState::from_snapshot(Some(&snapshot), &settings);
         let style = make_style();
 
-        assert_ne!(
-            render_mouse_icon_rgba(&no_receiver, &style),
-            render_mouse_icon_rgba(&with_receiver, &style)
-        );
+        assert_eq!(with_receiver.receiver_battery, no_receiver.receiver_battery);
+        assert_eq!(with_receiver.batteries.len(), 2);
+        for size in [64, 320] {
+            let render = |state| {
+                let mut canvas = IconCanvas::new(size, size);
+                draw_mouse_icon(&mut canvas, state, &style, false);
+                canvas.into_rgba_bytes()
+            };
+            assert_eq!(
+                render(&no_receiver) == render(&with_receiver),
+                cfg!(windows)
+            );
+        }
     }
 
     #[test]

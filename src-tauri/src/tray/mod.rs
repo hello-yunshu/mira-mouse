@@ -49,3 +49,9 @@ pub fn render_windows_hdr(state: &state::TrayStatusState, style: &style::TrayVis
         )
     };
 }
+
+#[cfg(windows)]
+pub mod windows_panel;
+
+#[cfg(any(windows, test))]
+mod windows_layout;

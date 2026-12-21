@@ -3705,7 +3705,11 @@ function resolveContextMotionSync(
   return 'metric';
 }
 
+type TrayControl = 'dpi' | 'polling-rate';
+
 function Dashboard({
+  trayControl,
+  consumeTrayControl,
   device,
   deviceEntries,
   onDeviceChange,
@@ -3714,6 +3718,8 @@ function Dashboard({
   pluginLocaleRevision,
   demoMode,
 }: {
+  trayControl?: TrayControl;
+  consumeTrayControl: () => void;
   device: DeviceState;
   deviceEntries: DeviceSnapshotEntry[];
   onDeviceChange: (device: DeviceState) => void;
@@ -4017,6 +4023,23 @@ function Dashboard({
     setMode(targetMode);
     setPreviewMessage('');
   };
+
+  const openTrayControl = useEffectEvent((target: TrayControl) => {
+    const group = controls.find(({ capabilities }) => capabilities.some((cap) =>
+      cap.id === target || (target === 'dpi' && cap.control === 'DpiStages')
+    )) ?? controls.find(({ capabilities }) => target === 'polling-rate'
+      && sharedControlMetric(capabilities, device)?.variant === 'hertz');
+    if (group) {
+      switchMode(group.id, resolveContextMotionSync(activeHasMetric, activeHasSurface, group.hasMetric, group.hasSurface));
+    }
+    consumeTrayControl();
+  });
+  useEffect(() => {
+    if (!trayControl || !controls.length) return;
+    // Wait for the dashboard to mount before starting the control transition.
+    const frame = requestAnimationFrame(() => openTrayControl(trayControl));
+    return () => cancelAnimationFrame(frame);
+  }, [trayControl, controls.length]);
 
   const { items: statusItems, fallback: statusFallback } = useMemo(() => {
     // 纯函数选择器，消费 controlDedupeKeys 作为依赖。
@@ -4972,6 +4995,7 @@ export default function App() {
     });
   }, []);
 
+  const [trayControl, setTrayControl] = useState<TrayControl>();
   const handleTauriEvent = useEffectEvent((eventName: string) => {
     switch (eventName) {
       case 'navigate-about':
@@ -4979,7 +5003,10 @@ export default function App() {
         setShowBatteryUsage(false);
         navigateTo('about');
         break;
+      case 'navigate-dpi':
+      case 'navigate-polling-rate':
       case 'navigate-dashboard':
+        setTrayControl(eventName === 'navigate-dpi' ? 'dpi' : eventName === 'navigate-polling-rate' ? 'polling-rate' : undefined);
         dismissTransientSurfaces();
         setShowBatteryUsage(false);
         navigateTo('dashboard');
@@ -5130,6 +5157,8 @@ export default function App() {
     const eventNames = [
       'navigate-about',
       'navigate-dashboard',
+      'navigate-dpi',
+      'navigate-polling-rate',
       'open-battery-usage',
       'plugin-locales-updated',
       'window-resumed',
@@ -5457,7 +5486,7 @@ export default function App() {
         ? <EmptyState onRefresh={() => { setDemoMode(false); setDevice(undefined); setDeviceEntries([]); deviceEntriesRef.current = []; setRefreshNonce((value) => value + 1); invoke('device_refresh').catch(() => {}); }} onDemo={() => { setDemoMode(true); setDevice(MOCK_DEVICE); setDeviceEntries(MOCK_DEVICE_ENTRIES); deviceEntriesRef.current = MOCK_DEVICE_ENTRIES; }} onOpenSettings={() => navigateTo('settings')} />
         : device.mouseReady === false
           ? <AwaitingMouseState deviceName={device.name} onRefresh={() => { setRefreshNonce((value) => value + 1); invoke('device_refresh').catch(() => {}); }} onOpenSettings={() => navigateTo('settings')} />
-          : <Dashboard device={device} deviceEntries={deviceEntries} onDeviceChange={setDevice} onDeviceSelect={selectDevice} onOpenBatteryUsage={openBatteryUsage} pluginLocaleRevision={pluginLocaleRevision} demoMode={demoMode} />;
+          : <Dashboard trayControl={trayControl} consumeTrayControl={() => setTrayControl(undefined)} device={device} deviceEntries={deviceEntries} onDeviceChange={setDevice} onDeviceSelect={selectDevice} onOpenBatteryUsage={openBatteryUsage} pluginLocaleRevision={pluginLocaleRevision} demoMode={demoMode} />;
     }
     if (v === 'settings') {
       return <SettingsPage initialTab={visibleSettingsTab} onTabChange={setVisibleSettingsTab} previewMode={pureWeb} focusPluginUpdateToken={settingsPluginFocusToken} focusLocalAiUpdateToken={settingsLocalAiFocusToken} focusSection={settingsSectionFocus} onSettingsExit={handleSettingsExit} onNavigateAbout={() => navigateTo('about')} onNavigateLogs={() => navigateTo('logs')} onOpenBatteryUsage={openBatteryUsage} onBatteryUsageSettingsChange={syncBatteryUsageSettings} onThemeChange={setTheme} pluginCapabilities={device?.pluginCapabilities ?? []} writableMutations={device?.writableMutations ?? []} />;

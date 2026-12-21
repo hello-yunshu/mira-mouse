@@ -1,0 +1,239 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+:root {
+  color-scheme: light;
+  --fg: 28 31 35;
+  --glass: 250 251 253;
+  --card: rgb(255 255 255 / 0.72);
+  --open: rgb(255 255 255 / 0.66);
+  --hover: rgb(255 255 255 / 0.88);
+  --tint: 0.05;
+}
+:root.dark {
+  color-scheme: dark;
+  --fg: 245 246 248;
+  --glass: 32 34 39;
+  --card: rgb(14 15 18 / 0.45);
+  --open: rgb(255 255 255 / 0.1);
+  --hover: rgb(255 255 255 / 0.16);
+  --tint: 0.08;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  user-select: none;
+  font:
+    13px 'Segoe UI Variable',
+    'Microsoft YaHei UI',
+    sans-serif;
+  color: rgb(var(--fg));
+  overflow: hidden;
+}
+main {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: rgb(var(--glass) / 0.38);
+  padding: 0 12px;
+  opacity: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* RDP can suppress Acrylic. Keep the surface readable without screen capture. */
+main.remote-glass {
+  background:
+    radial-gradient(ellipse at 8% 0%, rgb(108 195 255 / 0.21), transparent 64%),
+    radial-gradient(
+      ellipse at 98% 95%,
+      rgb(167 143 240 / 0.16),
+      transparent 68%
+    ),
+    rgb(var(--glass) / 0.74);
+}
+.dark main.remote-glass {
+  background:
+    radial-gradient(ellipse at 8% 0%, rgb(72 149 211 / 0.23), transparent 64%),
+    radial-gradient(
+      ellipse at 98% 95%,
+      rgb(136 110 197 / 0.19),
+      transparent 68%
+    ),
+    rgb(var(--glass) / 0.74);
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root main, :root main.remote-glass {
+    background: rgb(var(--glass));
+  }
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 66px;
+  flex: none;
+}
+header > div {
+  min-width: 0;
+  flex: 1;
+}
+strong,
+small,
+section button > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+small {
+  color: rgb(var(--fg) / 0.76);
+  font-size: 12px;
+}
+img {
+  width: 32px;
+  height: 32px;
+  margin: 0 3px;
+}
+button {
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  border-radius: 10px;
+  transition:
+    background-color 0.12s,
+    box-shadow 0.12s;
+}
+button:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+}
+#open {
+  width: 32px;
+  height: 32px;
+  font-size: 18px;
+  background-color: var(--open);
+  border-radius: 50%;
+  box-shadow: 0 2px 5px #0001;
+}
+#open:hover,
+footer button:hover {
+  background-color: var(--hover);
+}
+section {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  overflow: auto;
+  margin: 0 -6px;
+  padding: 0 6px 6px;
+  scrollbar-width: thin;
+}
+section:empty,
+footer:empty {
+  display: none;
+}
+section button {
+  padding: 8px 11px 12px;
+  display: grid;
+  text-align: left;
+  grid-template-rows: 19px 1fr 9px;
+  height: 88px;
+  background:
+    linear-gradient(135deg, rgb(var(--rgb) / var(--tint)), transparent),
+    var(--card);
+  box-shadow: 0 2px 6px #0002;
+  border-radius: 14px;
+}
+section button:hover {
+  background-color: var(--hover);
+  box-shadow: 0 3px 9px #0003;
+}
+section button:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+section button:only-child {
+  height: 64px;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: 1fr 9px;
+  align-items: center;
+}
+section button > span {
+  opacity: 0.72;
+  font-weight: 500;
+}
+b {
+  font-weight: 600;
+  font-size: 27px;
+  line-height: 36px;
+}
+button:only-child b {
+  font-size: 22px;
+}
+b span {
+  font-size: 14px;
+  margin-left: 2px;
+}
+i {
+  grid-column: 1/-1;
+  height: 9px;
+  background: linear-gradient(
+    to right,
+    rgb(var(--rgb)) var(--level),
+    rgb(var(--fg) / 0.12) var(--level)
+  );
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 5px);
+  border-radius: 2px;
+}
+footer {
+  display: flex;
+  margin: auto -4px 4px;
+  justify-content: space-between;
+  flex: none;
+}
+footer button {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  gap: 6px;
+  font-weight: 600;
+  color: rgb(var(--fg) / 0.85);
+}
+#polling-rate {
+  margin-left: auto;
+}
+footer span {
+  font-size: 18px;
+  font-weight: 400;
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  main {
+    background: rgb(var(--glass) / 0.74);
+  }
+}
+@media (forced-colors: active) {
+  main {
+    background: Canvas;
+  }
+  button {
+    border: 1px solid ButtonText;
+  }
+}
+strong.scrolling {
+  text-overflow: clip;
+}
+strong.scrolling > span {
+  display: block;
+  width: max-content;
+}

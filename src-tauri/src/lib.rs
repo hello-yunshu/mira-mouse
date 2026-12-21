@@ -3530,7 +3530,7 @@ impl Default for AppSettings {
             theme: "system".into(),
             autostart: false,
             start_hidden: false,
-            tray_show_battery_title: true,
+            tray_show_battery_title: false,
             tray_include_receiver_battery: false,
             tray_show_connection: true,
             tray_show_battery_icon: false,
@@ -3999,6 +3999,15 @@ mod settings_tests {
     }
 
     #[test]
+    fn tray_percentage_defaults_off_and_preserves_explicit_choice() {
+        let missing: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(!missing.tray_show_battery_title);
+        let enabled: AppSettings =
+            serde_json::from_str(r#"{"trayShowBatteryTitle":true}"#).unwrap();
+        assert!(enabled.tray_show_battery_title);
+    }
+
+    #[test]
     fn defaults_match_the_frontend_contract() {
         let settings = AppSettings::default();
         assert_eq!(settings.theme, "system");
@@ -4345,6 +4354,8 @@ mod settings_tests {
             family: None,
         };
         let mut settings = AppSettings::default();
+        assert_eq!(battery_title(&snapshot, &settings), None);
+        settings.tray_show_battery_title = true;
         assert_eq!(battery_title(&snapshot, &settings).as_deref(), Some("64%"));
         assert!(!tray::state::mouse_battery_charging(&snapshot));
         snapshot.batteries[0].charging = true;
@@ -4360,6 +4371,9 @@ mod settings_tests {
 
     #[test]
     fn tray_battery_labels_translate_mock_keys() {
+        assert_eq!(tr_battery_label("zh-CN", "mouse", ""), "鼠标");
+        assert_eq!(tr_battery_label("en", "receiver", "  "), "Receiver");
+        assert_eq!(tr_battery_label("en", "dock", ""), "dock");
         assert_eq!(
             tr_battery_label("zh-CN", "mouse", "mock.mouseLabel"),
             "鼠标"
@@ -14011,6 +14025,8 @@ mod tray_menu_tests {
     fn connected_state(show_connection: bool) -> TrayStatusState {
         TrayStatusState {
             connected: true,
+            dpi: None,
+            polling_rate_hz: None,
             device_name: Some("Mira Mouse".into()),
             connection: Some(Connection::Wireless),
             batteries: vec![
@@ -14401,6 +14417,11 @@ fn tr_receiver_battery_label(lang: &str) -> &'static str {
 
 fn tr_battery_label(lang: &str, id: &str, label: &str) -> String {
     match label {
+        _ if label.trim().is_empty() => match id {
+            "receiver" => tr_receiver_battery_label(lang).to_string(),
+            "mouse" | "" => tr_battery_fallback_label(lang).to_string(),
+            _ => id.to_string(),
+        },
         "mock.mouseLabel" => tr_battery_fallback_label(lang).to_string(),
         "mock.receiverLabel" => tr_receiver_battery_label(lang).to_string(),
         _ if label.starts_with("mock.") => match id {
@@ -15086,6 +15107,8 @@ fn update_tray_on_main_thread(
     if let Some(started) = started {
         schedule_tray_alert_frame(app, started);
     }
+    #[cfg(windows)]
+    tray::windows_panel::update(app, &frame, settings);
     render_main_tray_icon(app, &tray, &frame);
     let tray_state = &frame.state;
     let menu = Menu::new(app)?;
@@ -15221,6 +15244,10 @@ fn render_main_tray_icon(
 
     #[cfg(windows)]
     tray::render_windows_hdr(&frame.state, &frame.style);
+    #[cfg(windows)]
+    if tray::windows_panel::active(TRAY_ID) {
+        return;
+    }
 
     let session = app.state::<SessionState>();
     let Ok(mut controller) = session.tray_renderer.lock() else {
@@ -15322,6 +15349,9 @@ fn render_battery_tray_icon(
     icon: &tauri::tray::TrayIcon,
     frame: &tray::alert::TrayIconFrame,
 ) -> tauri::Result<()> {
+    if tray::windows_panel::active(BATTERY_TRAY_ID) {
+        return Ok(());
+    }
     let session = app.state::<SessionState>();
     if let Ok(mut renderer) = session.battery_renderer.lock() {
         if renderer.needs_update(&frame.state, &frame.style) {
@@ -15384,6 +15414,9 @@ fn build_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .on_tray_icon_event(|tray, event| {
+            #[cfg(windows)]
+            tray::windows_panel::event(tray, event);
+            #[cfg(not(windows))]
             if let tauri::tray::TrayIconEvent::Click {
                 button: tauri::tray::MouseButton::Left,
                 button_state: tauri::tray::MouseButtonState::Up,
@@ -15416,20 +15449,13 @@ fn build_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     focus_main_from_tray(app);
                 }
             })
-            .on_tray_icon_event(|tray, event| {
-                if let tauri::tray::TrayIconEvent::Click {
-                    button: tauri::tray::MouseButton::Left,
-                    button_state: tauri::tray::MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    let app = tray.app_handle();
-                    focus_main_from_tray(app);
-                }
-            })
+            .on_tray_icon_event(tray::windows_panel::event)
             .tooltip("Mira")
             .build(app)?;
         battery_tray.set_visible(false)?;
+        if let Err(error) = tray::windows_panel::setup(app) {
+            eprintln!("[mira] tray panel unavailable: {error}");
+        }
     }
 
     let settings = cached_settings(app.handle());
@@ -15841,6 +15867,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            tray::windows_panel::tray_panel_action,
             device_snapshot,
             device_snapshots,
             device_select,

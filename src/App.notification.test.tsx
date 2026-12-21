@@ -25,6 +25,9 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
 
 beforeEach(() => {
+  // Keep the async IPC mock intact until React finishes unmounting the last screen.
+  listenMock.mockReset();
+  invokeMock.mockReset();
   eventCallbacks.clear();
   listenMock.mockImplementation(async (
     eventName: string,
@@ -70,8 +73,6 @@ beforeEach(() => {
 
 afterEach(() => {
   eventCallbacks.clear();
-  listenMock.mockReset();
-  invokeMock.mockReset();
   window.history.pushState({}, '', '/');
   cleanup();
   document.getElementById(OVERLAY_ROOT_ID)?.remove();
@@ -141,6 +142,15 @@ describe('托盘导航状态重置', () => {
       expect(screen.queryByRole('dialog', { name: '电量使用情况' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: '关于 Mira' })).toHaveClass('nav-link nav-about active');
     });
+  });
+
+  it('托盘参数可从关于页进入回报率并切回 DPI', async () => {
+    await enterDemoMode();
+    await emitTauriEvent('navigate-about');
+    await emitTauriEvent('navigate-polling-rate');
+    await screen.findByRole('tab', { name: '回报率', selected: true });
+    await emitTauriEvent('navigate-dpi');
+    await screen.findByRole('tab', { name: 'DPI', selected: true });
   });
 
   it('从关于页点击打开 Mira 时返回设备首页', async () => {

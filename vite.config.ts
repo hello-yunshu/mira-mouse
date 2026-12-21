@@ -14,6 +14,7 @@ export default defineConfig({
   build: {
     target: 'esnext',
     rollupOptions: {
+      input: ['index.html', 'tray.html'],
       output: {
         // React 必须只存在一个运行时副本：App 与懒加载页共享的 chunk
         // 若各自打包一份 React，会得到同一个 null dispatcher，页面首屏白屏。

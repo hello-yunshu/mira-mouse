@@ -10,9 +10,9 @@
 //! │   │   ├── NSImage (来自共享 RGBA 渲染器，保证与静态 PNG 视觉一致)
 //! │   │   ├── MiraStatusView.drawRect: (自绘层)
 //! │   │   ├── tooltip
-//! │   │   └── target/action → MiraStatusItemDelegate.openWindow:
-//! │   └── NSMenu (右键菜单)
-//! │       ├── 电池信息项 (disabled)
+//! │   │   └── target/action → MiraTrayPresenter.toggle:
+//! │   └── NSMenu (面板模型及备用菜单)
+//! │       ├── 电池信息项 → 电量使用情况
 //! │       ├── 分隔线
 //! │       ├── "打开 Mira" → delegate.openWindow:（⌘O）
 //! │       ├── "关于 Mira" → delegate.openAbout:（⌘I）
@@ -82,21 +82,14 @@ fn current_lang() -> &'static str {
 
 // ─── 自定义 NSObject 子类：处理菜单动作 ───────────────────────────────────
 
+// Reserve the same mouse target with the panel open or closed.
+const STATUS_ICON_SLOT: f64 = 22.0;
+
 define_class!(
     #[unsafe(super = NSObject)]
     struct MiraStatusItemDelegate;
 
     impl MiraStatusItemDelegate {
-        /// 状态栏图标直接点击 → 只恢复窗口，保留用户当前页面。
-        #[unsafe(method(focusWindow:))]
-        fn focus_window(&self, _sender: Option<&AnyObject>) {
-            if let Some(handle) = APP_HANDLE.get() {
-                let _ = handle.run_on_main_thread(|| {
-                    crate::focus_main_from_tray(handle);
-                });
-            }
-        }
-
         /// 菜单 "打开 Mira" → 聚焦主窗口、关闭残留浮层并返回首页
         #[unsafe(method(openWindow:))]
         fn open_window(&self, _sender: Option<&AnyObject>) {
@@ -105,6 +98,16 @@ define_class!(
                     crate::open_main_from_tray(handle);
                 });
             }
+        }
+
+        #[unsafe(method(openDpi:))]
+        fn open_dpi(&self, _sender: Option<&AnyObject>) {
+            open_device_control("navigate-dpi");
+        }
+
+        #[unsafe(method(openPollingRate:))]
+        fn open_polling_rate(&self, _sender: Option<&AnyObject>) {
+            open_device_control("navigate-polling-rate");
         }
 
         /// 菜单电量项 → 聚焦主窗口并打开电量使用情况
@@ -145,6 +148,16 @@ impl MiraStatusItemDelegate {
     );
 }
 
+fn open_device_control(event: &'static str) {
+    use tauri::Emitter;
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.run_on_main_thread(move || {
+            crate::focus_main_from_tray(handle);
+            let _ = handle.emit(event, ());
+        });
+    }
+}
+
 fn theme_from_appearance(appearance: &NSAppearance) -> Option<TrayTheme> {
     let appearances = NSArray::from_slice(&[unsafe { NSAppearanceNameAqua }, unsafe {
         NSAppearanceNameDarkAqua
@@ -162,6 +175,18 @@ fn theme_from_appearance(appearance: &NSAppearance) -> Option<TrayTheme> {
 // ─── 自定义 NSView：只负责 drawRect 自绘，点击事件继续交给 NSStatusBarButton ───────
 
 unsafe extern "C" {
+    fn mira_tray_meter_color(item: *const NSMenuItem, r: u8, g: u8, b: u8);
+    fn mira_tray_panel_update(
+        item: *const NSStatusItem,
+        source: *const NSView,
+        menu: *const NSMenu,
+        name: *const NSString,
+        subtitle: *const NSString,
+        dpi: u16,
+        hz: u16,
+        light: *const NSImage,
+        dark: *const NSImage,
+    );
     fn mira_tray_edr_draw(
         host: *const std::ffi::c_void,
         rgba: *const u8,
@@ -309,6 +334,8 @@ unsafe impl Send for MacNativeTrayController {}
 struct MenuSignature {
     connected: bool,
     batteries: Vec<TrayBatteryState>,
+    low_threshold: u8,
+    metrics: (u16, u16),
     mouse_battery: Option<u8>,
     mouse_charging: bool,
     receiver_battery: Option<u8>,
@@ -325,6 +352,11 @@ impl MenuSignature {
         MenuSignature {
             connected: state.connected,
             batteries: state.batteries.clone(),
+            low_threshold: state.low_battery_threshold,
+            metrics: (
+                state.dpi.unwrap_or_default(),
+                state.polling_rate_hz.unwrap_or_default(),
+            ),
             mouse_battery: state.mouse_battery,
             mouse_charging: state.mouse_charging,
             receiver_battery: state.receiver_battery,
@@ -366,26 +398,22 @@ impl MacNativeTrayController {
 
         // 创建 delegate
         let delegate = MiraStatusItemDelegate::new();
-        let view_frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(28.0, 22.0));
+        let view_frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(STATUS_ICON_SLOT, 22.0));
         let status_view = MiraStatusView::with_frame(view_frame, mtm)
             .ok_or("failed to initialize MiraStatusView")?;
 
-        // 获取 button 并设置 target/action。状态栏图标直接点击只恢复窗口；
-        // 菜单里的“打开 Mira”使用独立 openWindow: selector 返回首页。
+        // MiraTrayPresenter installs the button action with the first menu.
         if let Some(button) = item.button(mtm) {
-            // SAFETY: delegate 是有效的 NSObject 子类实例，focusWindow: 是有效 selector
-            let any_obj: &AnyObject = &delegate;
             unsafe {
-                button.setTarget(Some(any_obj));
-                button.setAction(Some(objc2::sel!(focusWindow:)));
                 // NSTextAlignmentRight. Keep the native title to the right of
-                // the 28pt custom icon view instead of centering underneath it.
+                // the 22pt custom icon view instead of centering underneath it.
                 let _: () = msg_send![&*button, setAlignment: 1isize];
             }
             // 图标由 MiraStatusView 自绘，NSStatusBarButton 的原生布局并不知道
-            // 左侧已有 28pt 内容。放置同尺寸透明图像作为布局占位，使 AppKit
+            // 左侧已有 22pt 内容。放置同尺寸透明图像作为布局占位，使 AppKit
             // 把百分比标题排在图标右侧，而不是在整个按钮内居中并与图标重叠。
-            let layout_spacer = NSImage::initWithSize(NSImage::alloc(), NSSize::new(28.0, 20.0));
+            let layout_spacer =
+                NSImage::initWithSize(NSImage::alloc(), NSSize::new(STATUS_ICON_SLOT, 20.0));
             button.setImage(Some(&layout_spacer));
             button.setImagePosition(NSCellImagePosition::ImageLeft);
             button.setImageHugsTitle(false);
@@ -396,7 +424,7 @@ impl MacNativeTrayController {
                 .addSubview(status_view.as_super());
         }
 
-        item.setLength(28.0);
+        item.setLength(STATUS_ICON_SLOT);
         self.status_item = Some(item);
         self.delegate = Some(delegate);
         self.status_view = Some(status_view);
@@ -459,7 +487,12 @@ impl MacNativeTrayController {
     }
 
     /// 构建 NSMenu
-    fn build_menu(&self, state: &TrayStatusState, mtm: MainThreadMarker) -> Retained<NSMenu> {
+    fn build_menu(
+        &self,
+        state: &TrayStatusState,
+        style: &TrayVisualStyle,
+        mtm: MainThreadMarker,
+    ) -> Retained<NSMenu> {
         let lang = current_lang();
         let menu = NSMenu::new(mtm);
         // 禁用自动启用/禁用菜单项（我们手动控制 enabled 状态）
@@ -473,9 +506,46 @@ impl MacNativeTrayController {
                     item.setEnabled(false);
                     menu.addItem(&item);
                 }
-                crate::TrayInfoMenuRow::Battery { text, .. } => {
+                crate::TrayInfoMenuRow::Battery { text, index } => {
+                    let battery = &state.batteries[index];
                     let item = NSMenuItem::new(mtm);
                     item.setTitle(&NSString::from_str(&text));
+                    let label = crate::tr_battery_label(lang, &battery.id, &battery.label);
+                    let label = NSString::from_str(&label);
+                    // Use the steady tray palette, independent of transient alert pulses.
+                    let mut palette = *style;
+                    palette.alert_highlight = false;
+                    let color = if battery.id == "receiver" {
+                        palette.fill_for_receiver(
+                            Some(battery.percentage),
+                            battery.charging,
+                            state.low_battery_threshold,
+                        )
+                    } else {
+                        palette.fill_for_battery(
+                            battery.percentage,
+                            battery.charging,
+                            state.low_battery_threshold,
+                        )
+                    };
+                    // NSMenuItem retains the localized label for the compact panel.
+                    unsafe {
+                        mira_tray_meter_color(&*item, color.r, color.g, color.b);
+                        let _: () = msg_send![&*item, setRepresentedObject: &*label];
+                    }
+                    // Panel metadata: zero means ordinary action, 1..101 encodes
+                    // charge + 1, negative for low battery, +128 when charging.
+                    let level = isize::from(battery.percentage)
+                        + 1
+                        + if battery.charging { 128 } else { 0 };
+                    item.setTag(
+                        if !battery.charging && battery.percentage <= state.low_battery_threshold {
+                            -level
+                        } else {
+                            level
+                        },
+                    );
+
                     if let Some(delegate) = &self.delegate {
                         let any_obj: &AnyObject = delegate;
                         unsafe {
@@ -594,7 +664,8 @@ impl MacNativeTrayController {
 
         // 1. 图标 diff + 更新
         let cache_key = TrayIconCacheKey::from_state_and_style(state, style);
-        if self.last_cache_key.as_ref() != Some(&cache_key) {
+        let icon_changed = self.last_cache_key.as_ref() != Some(&cache_key);
+        if icon_changed {
             if let Some(view) = &self.status_view {
                 view.ivars().alert_active.set(style.alert_highlight);
                 // Keep the steady icon on AppKit. Metal is only needed while
@@ -643,13 +714,64 @@ impl MacNativeTrayController {
 
         // 2. 菜单 diff + 重建
         let menu_sig = MenuSignature::from_state(state, current_lang());
-        if self.last_menu_signature.as_ref() != Some(&menu_sig) {
-            let menu = self.build_menu(state, mtm);
-            item.setMenu(Some(&*menu));
+        let menu_changed = self.last_menu_signature.as_ref() != Some(&menu_sig);
+        if icon_changed || menu_changed {
+            // During an alert pulse only the image changes. Preserve keyboard
+            // focus and in-progress mouse tracking on the existing controls.
+            let menu = menu_changed.then(|| self.build_menu(state, style, mtm));
+            let view = self.status_view.as_ref().ok_or("missing status view")?;
+            let name = NSString::from_str(state.device_name.as_deref().unwrap_or("Mira"));
+            let subtitle = NSString::from_str(if !state.connected {
+                crate::tr_disconnected(menu_sig.language)
+            } else if state.show_connection {
+                state
+                    .connection
+                    .map(|c| crate::connection_label(c, menu_sig.language))
+                    .unwrap_or_default()
+            } else {
+                ""
+            });
+            // Keep the status button and its EDR path on their original 64px images.
+            let panel_image = |theme| {
+                if !state.connected || style.alert_highlight {
+                    return None;
+                }
+                let mut canvas = crate::tray::image::IconCanvas::new(320, 320);
+                crate::tray::image::draw_mouse_icon(
+                    &mut canvas,
+                    state,
+                    &style.with_auto_theme(theme),
+                    true,
+                );
+                let png = encode_rgba_png(&canvas.into_rgba_bytes(), 320, 320).ok()?;
+                let image = Self::ns_image_from_png(&png)?;
+                image.setSize(NSSize::new(32.0, 32.0));
+                Some(image)
+            };
+            let light = panel_image(TrayTheme::Light)
+                .or_else(|| view.ivars().light_background_image.borrow().clone());
+            let dark = panel_image(TrayTheme::Dark)
+                .or_else(|| view.ivars().dark_background_image.borrow().clone());
+            // SAFETY: AppKit main thread. The bridge retains the model and images.
+            unsafe {
+                mira_tray_panel_update(
+                    &**item,
+                    view.as_super(),
+                    menu.as_deref().map_or(std::ptr::null(), std::ptr::from_ref),
+                    &*name,
+                    &*subtitle,
+                    menu_sig.metrics.0,
+                    menu_sig.metrics.1,
+                    light
+                        .as_deref()
+                        .map_or(std::ptr::null(), std::ptr::from_ref),
+                    dark.as_deref().map_or(std::ptr::null(), std::ptr::from_ref),
+                );
+            }
             self.last_menu_signature = Some(menu_sig);
         }
 
-        // 3. 标题 diff + 更新。自绘图标占左侧 28pt，按钮标题靠右，
+        // 3. 标题 diff + 更新。自绘图标占左侧 22pt，按钮标题靠右，
         // 并按内容调整 NSStatusItem 宽度。
         let title = self.build_title(state);
         if self.last_title.as_deref() != Some(title.as_str()) {
@@ -664,9 +786,9 @@ impl MacNativeTrayController {
                 0.0
             };
             item.setLength(if title.is_empty() {
-                28.0
+                STATUS_ICON_SLOT
             } else {
-                36.0 + title_width
+                STATUS_ICON_SLOT + 8.0 + title_width
             });
             self.last_title = Some(title);
         }
@@ -824,6 +946,26 @@ mod tests {
             MenuSignature::from_state(&state1, "zh-CN"),
             MenuSignature::from_state(&state2, "zh-CN")
         );
+    }
+
+    #[test]
+    fn dual_battery_metrics_refresh_independently() {
+        let mut state = make_state(Some(96), false);
+        state.batteries.push(TrayBatteryState {
+            id: "receiver".into(),
+            label: "Receiver".into(),
+            percentage: 100,
+            charging: false,
+        });
+        state.dpi = Some(1850);
+        state.polling_rate_hz = Some(1000);
+        let first = MenuSignature::from_state(&state, "zh-CN");
+        assert_eq!(first.metrics, (1850, 1000));
+        state.dpi = Some(800);
+        let second = MenuSignature::from_state(&state, "zh-CN");
+        assert_ne!(first, second);
+        state.polling_rate_hz = None;
+        assert_eq!(MenuSignature::from_state(&state, "zh-CN").metrics, (800, 0));
     }
 
     #[test]

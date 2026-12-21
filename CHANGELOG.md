@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 更新日志
 
+## 1.3.0 - 2026-12-21
+
+- macOS 菜单栏和 Windows 托盘支持左键开关设备面板，右键保留原菜单。面板显示设备电量，支持从 DPI 和回报率直接进入对应设置。
+- macOS 使用菜单栏图标过渡和玻璃卡片。Windows 使用原生毛玻璃和整窗淡入淡出，长设备名支持悬停滚动。
+
 ## 1.2.23 - 2026-12-21
 
 - 合并依赖更新：npm 升级 i18next 27.2.12、`@tauri-apps/cli` 2.13.1、`@types/node` 26.6.12、eslint 10.17.0、typescript-eslint 8.75.0、jsdom 31.3.0；Cargo 升级 serde 1.0.230、chrono 0.4.46、rand 0.10.5、tauri 2.13.1、tauri-build 2.8.1、cc 1.14.0、walkdir 3（3.1.1）。
