@@ -77,6 +77,29 @@ fn build_tray_edr() {
     for framework in ["AppKit", "Metal", "MetalKit", "QuartzCore", "CoreGraphics"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // panel.m uses `@available(...)`, which clang lowers to
+    // ___isPlatformVersionAtLeast from compiler-rt. rustc passes
+    // -nodefaultlibs on macOS, so clang never adds libclang_rt.osx.a on its
+    // own; release links then fail on that symbol. Link it explicitly.
+    let runtime = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "clang",
+            "-arch",
+            architecture,
+            "--print-libgcc-file-name",
+        ])
+        .output()
+        .expect("locate Apple compiler runtime");
+    assert!(runtime.status.success(), "locate Apple compiler runtime");
+    let runtime_path = String::from_utf8(runtime.stdout).expect("utf8 compiler runtime path");
+    let runtime_path = runtime_path.trim();
+    assert!(
+        PathBuf::from(runtime_path).is_file(),
+        "Apple compiler runtime missing: {runtime_path}"
+    );
+    println!("cargo:rustc-link-arg={runtime_path}");
 }
 
 #[cfg(windows)]
