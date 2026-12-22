@@ -15216,15 +15216,22 @@ fn update_tray_on_main_thread(
         // On macOS, `None` means "leave the existing title unchanged".
         // An empty string is required to actually hide a previously shown percentage.
         tray.set_title(Some(battery_title(snapshot, settings).unwrap_or_default()))?;
-        tray.set_tooltip(Some(tr_tooltip_connected(
+        let tooltip = tr_tooltip_connected(
             lang,
             connection_label(snapshot.connection, lang),
             &snapshot.display_name,
             tray_state.mouse_battery,
             tray_state.mouse_charging,
-        )))?;
+        );
+        #[cfg(target_os = "windows")]
+        tray::windows_panel::set_tooltip(app, TRAY_ID, Some(tooltip));
+        #[cfg(not(target_os = "windows"))]
+        tray.set_tooltip(Some(tooltip))?;
     } else {
         tray.set_title(Some(""))?;
+        #[cfg(target_os = "windows")]
+        tray::windows_panel::set_tooltip(app, TRAY_ID, Some(tr_tooltip_disconnected(lang)));
+        #[cfg(not(target_os = "windows"))]
         tray.set_tooltip(Some(tr_tooltip_disconnected(lang)))?;
     }
 
@@ -15331,13 +15338,17 @@ fn update_battery_tray(
     battery_tray.set_visible(true)?;
 
     if let Some(snapshot) = snapshot {
-        battery_tray.set_tooltip(Some(tr_tooltip_connected(
-            lang,
-            connection_label(snapshot.connection, lang),
-            &snapshot.display_name,
-            frame.state.mouse_battery,
-            frame.state.mouse_charging,
-        )))?;
+        tray::windows_panel::set_tooltip(
+            app,
+            BATTERY_TRAY_ID,
+            Some(tr_tooltip_connected(
+                lang,
+                connection_label(snapshot.connection, lang),
+                &snapshot.display_name,
+                frame.state.mouse_battery,
+                frame.state.mouse_charging,
+            )),
+        );
     }
 
     Ok(())

@@ -27,6 +27,8 @@ int main(void) {
         mira_tray_panel_update(item, source, menu, @"Mira", @"USB", 1850, 1000, image, image);
         MiraTrayPresenter *owner = item.button.target;
         assert([owner isKindOfClass:MiraTrayPresenter.class]);
+        mira_tray_set_tooltip(item, @"Mira 已连接");
+        assert([item.button.toolTip isEqual:@"Mira 已连接"]);
         // The status bar attaches its window asynchronously.
         for (int i = 0; i < 100 && (!item.button.window.screen || NSMinY(item.button.window.frame) < NSMaxY(item.button.window.screen.visibleFrame) - 5); ++i) {
             [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
@@ -38,6 +40,10 @@ int main(void) {
             [owner handleClick:click sender:item.button];
             BOOL expectedOpen = (count % 2) == 1;
             assert((owner.panel.visible && !owner.closing) == expectedOpen);
+            // Open panel shows a collapse arrow instead of the mouse icon,
+            // so the status tooltip must stay hidden until the panel closes.
+            assert((expectedOpen || owner.closing) ? item.button.toolTip == nil
+                                                   : [item.button.toolTip isEqual:@"Mira 已连接"]);
             [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:count % 3 == 0 ? .08 : .025]];
         }
         // Old close completions must not tear down the last open panel.
@@ -64,8 +70,13 @@ int main(void) {
         assert(NSEqualRects(longName.label.frame, longName.bounds));
         assert(![longName.label.layer animationForKey:@"nameSlide"]);
         [owner reset:nil];
+        assert([item.button.toolTip isEqual:@"Mira 已连接"]);
         source.frame = NSMakeRect(0, 0, 22, NSHeight(item.button.bounds));
         assert([owner present]);
+        assert(item.button.toolTip == nil);
+        // A tooltip refresh from Rust while expanded must not attach it to the arrow.
+        mira_tray_set_tooltip(item, @"Mira 已连接 · 65%");
+        assert(item.button.toolTip == nil);
         assert(NSWidth(owner.accessory.arrow.frame) == 22);
         assert(NSHeight(owner.accessory.arrow.frame) == NSHeight(item.button.bounds));
         assert([owner.accessory.arrow hitTest:NSMakePoint(1, 10)] == nil);
@@ -220,6 +231,7 @@ int main(void) {
             }
         }
         [owner reset:nil];
+        assert([item.button.toolTip isEqual:@"Mira 已连接 · 65%"]);
         assert(owner.accessory == selection && selection.superview);
         assert(cell.highlightsBy == nativeHighlight);
         assert(selection.arrow.hidden);
@@ -237,6 +249,7 @@ int main(void) {
         assert(owner.panel != previous && owner.panel.visible && owner.accessory.phase == MiraTrayExpanded);
         assert(owner.localMonitor && owner.globalMonitor);
         [owner reset:nil];
+        assert([item.button.toolTip isEqual:@"Mira 已连接 · 65%"]);
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
         if (@available(macOS 27.0, *)) {
             // Exercise real status bar layout, including a live title-width change.

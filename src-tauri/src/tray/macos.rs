@@ -187,6 +187,7 @@ unsafe extern "C" {
         light: *const NSImage,
         dark: *const NSImage,
     );
+    fn mira_tray_set_tooltip(item: *const NSStatusItem, tooltip: *const NSString);
     fn mira_tray_edr_draw(
         host: *const std::ffi::c_void,
         rgba: *const u8,
@@ -793,13 +794,13 @@ impl MacNativeTrayController {
             self.last_title = Some(title);
         }
 
-        // 4. tooltip diff + 更新
+        // 4. tooltip diff + 更新。面板展开为箭头时由桥接层隐藏提示，
+        // 所以这里始终把文本交给桥接层保存，避免直接写 NSStatusBarButton。
         let tooltip = self.build_tooltip(state);
         if self.last_tooltip.as_deref() != Some(tooltip.as_str()) {
-            if let Some(button) = item.button(mtm) {
-                let tooltip_ns = NSString::from_str(&tooltip);
-                button.setToolTip(Some(&*tooltip_ns));
-            }
+            let tooltip_ns = NSString::from_str(&tooltip);
+            // SAFETY: AppKit main thread; item is a live NSStatusItem.
+            unsafe { mira_tray_set_tooltip(&**item, &*tooltip_ns) };
             self.last_tooltip = Some(tooltip);
         }
 

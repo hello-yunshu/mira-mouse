@@ -23,7 +23,38 @@ struct State {
     opacity: f64,
     temporary_layer: bool,
 }
-thread_local! { static PANEL: RefCell<State> = RefCell::new(State::default()); }
+thread_local! {
+    static PANEL: RefCell<State> = RefCell::new(State::default());
+    // Last status explanation per tray id, kept so closing the panel can
+    // restore it without waiting for the next device poll.
+    static TOOLTIPS: RefCell<std::collections::HashMap<String, String>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// Update a tray tooltip while keeping the expanded arrow free of the status
+/// explanation that belongs to the mouse icon.
+pub fn set_tooltip(app: &AppHandle, id: &str, text: Option<String>) {
+    let Some(tray) = app.tray_by_id(id) else {
+        return;
+    };
+    if let Some(text) = text {
+        TOOLTIPS.with_borrow_mut(|tips| {
+            tips.insert(id.to_owned(), text.clone());
+        });
+        if active(id) {
+            let _ = tray.set_tooltip(None::<&str>);
+        } else {
+            let _ = tray.set_tooltip(Some(text));
+        }
+    } else {
+        TOOLTIPS.with_borrow_mut(|tips| {
+            tips.remove(id);
+        });
+        if !active(id) {
+            let _ = tray.set_tooltip(None::<&str>);
+        }
+    }
+}
 
 fn apply_panel_backdrop(window: &WebviewWindow, settings: &AppSettings) {
     // Windows 11 derives the Acrylic tint from the native window theme.
@@ -285,6 +316,8 @@ fn restore(app: &AppHandle, id: &str) {
         }
         let _ = crate::render_battery_tray_icon(app, &icon, &frame);
     }
+    let tip = TOOLTIPS.with_borrow(|tips| tips.get(id).cloned());
+    let _ = icon.set_tooltip(tip);
 }
 
 pub fn active(id: &str) -> bool {
@@ -455,6 +488,8 @@ pub fn event(tray: &tauri::tray::TrayIcon, event: tauri::tray::TrayIconEvent) {
 
 fn show_arrow(tray: &tauri::tray::TrayIcon, id: &'static str, below: bool) {
     use super::style::RgbaColor;
+    // The arrow is a collapse control, not the mouse status icon.
+    let _ = tray.set_tooltip(None::<&str>);
     let ink = if crate::tray_theme_is_dark(tray.app_handle()) {
         255
     } else {

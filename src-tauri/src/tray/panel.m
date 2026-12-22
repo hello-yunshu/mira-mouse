@@ -250,9 +250,14 @@ typedef NS_ENUM(NSUInteger, MiraTrayPhase) {
 }
 @end
 
+@protocol MiraTrayTooltipHost <NSObject>
+- (void)refreshTooltip;
+@end
+
 @interface MiraTrayAccessory : NSView
 @property(nonatomic) MiraTrayPhase phase;
 @property(weak) NSStatusBarButton *button;
+@property(weak) id<MiraTrayTooltipHost> presenter;
 @property(strong) MiraTrayChevron *arrow;
 @property(strong) NSTrackingArea *area;
 - (void)restoreIdle;
@@ -282,12 +287,14 @@ typedef NS_ENUM(NSUInteger, MiraTrayPhase) {
 - (void)setPhase:(MiraTrayPhase)phase {
     _phase = phase;
     _arrow.hidden = phase == MiraTrayIdle || phase == MiraTrayHover;
+    [self.presenter refreshTooltip];
 }
 
 @end
 
-@interface MiraTrayPresenter : NSObject <NSWindowDelegate>
+@interface MiraTrayPresenter : NSObject <NSWindowDelegate, MiraTrayTooltipHost>
 @property(weak) NSStatusBarButton *button;
+@property(copy) NSString *tooltipText;
 @property(strong) NSMenu *menu;
 @property(copy) NSString *name, *subtitle;
 @property(strong) NSImage *light, *dark;
@@ -307,6 +314,13 @@ typedef NS_ENUM(NSUInteger, MiraTrayPhase) {
 
 @implementation MiraTrayPresenter
 - (BOOL)closing { return _accessory.phase == MiraTrayClosing; }
+// The chevron replaces the mouse icon while the panel is open; the button's
+// explanatory tooltip belongs to the mouse status, not to that collapse arrow.
+- (void)refreshTooltip {
+    if (!_button) return;
+    BOOL expanded = _accessory.phase == MiraTrayExpanded || _accessory.phase == MiraTrayClosing;
+    _button.toolTip = expanded ? nil : _tooltipText;
+}
 - (void)installAccessory {
     NSView *root = _button.window.contentView;
     if (!root) return;
@@ -314,6 +328,7 @@ typedef NS_ENUM(NSUInteger, MiraTrayPhase) {
         _accessory = [[MiraTrayAccessory alloc] initWithFrame:root.bounds];
         _accessory.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         _accessory.button = _button;
+        _accessory.presenter = self;
         _accessory.wantsLayer = YES;
         _accessory.arrow = [[MiraTrayChevron alloc] initWithFrame:NSZeroRect];
         _accessory.arrow.wantsLayer = YES;
@@ -911,16 +926,17 @@ typedef NS_ENUM(NSUInteger, MiraTrayPhase) {
 }
 @end
 
+static char presenterKey;
+
 // AppKit owns the presenter through the status button. No persistent event taps.
 void mira_tray_panel_update(NSStatusItem *item, NSView *source, NSMenu *menu, NSString *name, NSString *subtitle, uint16_t dpi, uint16_t hz,
                             NSImage *light, NSImage *dark) {
-    static char key;
     NSStatusBarButton *button = item.button;
     if (!button) { item.menu = menu; return; }
-    MiraTrayPresenter *owner = objc_getAssociatedObject(button, &key);
+    MiraTrayPresenter *owner = objc_getAssociatedObject(button, &presenterKey);
     if (!owner) {
         owner = [MiraTrayPresenter new];
-        objc_setAssociatedObject(button, &key, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(button, &presenterKey, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         owner.button = button;
         owner.statusItem = item;
         owner.sourceIcon = source;
@@ -987,4 +1003,15 @@ void mira_tray_panel_update(NSStatusItem *item, NSView *source, NSMenu *menu, NS
     owner.dpi = dpi;
     owner.hz = hz;
     if (owner.panel && !owner.closing && ![owner present]) [owner reset:nil];
+}
+
+// Store the tooltip on the presenter so an open arrow hides it and a later
+// Rust-side tooltip refresh still lands once the status icon returns.
+void mira_tray_set_tooltip(NSStatusItem *item, NSString *tooltip) {
+    NSStatusBarButton *button = item.button;
+    if (!button) return;
+    MiraTrayPresenter *owner = objc_getAssociatedObject(button, &presenterKey);
+    if (!owner) { button.toolTip = tooltip; return; }
+    owner.tooltipText = tooltip;
+    [owner refreshTooltip];
 }
